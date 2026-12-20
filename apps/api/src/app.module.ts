@@ -9,6 +9,7 @@ import { AllExceptionsFilter } from './common/exceptions.filter';
 import { ConfigModule, loadConfig } from './config/config';
 import { CryptoModule } from './crypto/secrets.service';
 import { DatasetsModule } from './datasets/datasets.controller';
+import { ForecastsModule } from './forecasts/forecasts.module';
 import { DeploymentsModule } from './deployments/deployments.controller';
 import { HealthModule } from './health/health.controller';
 import { MlModule } from './ml/ml-client.service';
@@ -55,6 +56,7 @@ const cfg = loadConfig();
     RegistryModule,
     DeploymentsModule,
     MonitoringModule,
+    ForecastsModule,
     HealthModule,
   ],
   providers: [

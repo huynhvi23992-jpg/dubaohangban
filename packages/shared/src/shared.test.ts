@@ -72,3 +72,15 @@ describe('Vietnamese validation messages', () => {
     expect(l.success ? '' : l.error.issues[0].message).toBe('Email không hợp lệ');
   });
 });
+
+describe('CreateSalesForecastSchema', () => {
+  it('applies defaults and validates the horizon', async () => {
+    const { CreateSalesForecastSchema } = await import('./index');
+    const id = '6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f';
+    const ok = CreateSalesForecastSchema.parse({ datasetVersionId: id, name: ' Tuần tới <b> ' });
+    expect(ok).toMatchObject({ level: 'model', horizon: 7, excludeZeroPrice: true, subtractReturns: false, name: 'Tuần tới b' });
+    expect(CreateSalesForecastSchema.safeParse({ datasetVersionId: id, name: 'x', horizon: 60 }).success).toBe(false);
+    const missing = CreateSalesForecastSchema.safeParse({ name: 'x' });
+    expect(missing.success ? '' : missing.error.issues[0].message).toBe('Hãy chọn bộ dữ liệu đơn hàng');
+  });
+});

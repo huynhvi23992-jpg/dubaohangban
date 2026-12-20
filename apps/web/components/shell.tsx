@@ -17,6 +17,7 @@ import {
   UserRound,
   Users,
   X,
+  TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -40,6 +41,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
       { href: '/dashboard', label: 'Tổng quan', Icon: LayoutDashboard },
       { href: '/projects', label: 'Dự án mô hình', Icon: FolderKanban, perm: 'project:read' },
       { href: '/datasets', label: 'Dữ liệu', Icon: Database, perm: 'dataset:read' },
+      { href: '/forecasts', label: 'Dự báo bán hàng', Icon: TrendingUp, perm: 'model:read' },
       { href: '/registry', label: 'Registry', Icon: Boxes, perm: 'model:read' },
     ],
   },

@@ -222,3 +222,11 @@ class CodegenRequest(BaseModel):
     datasetFormat: DataFormat = "csv"
     results: Optional[dict[str, Any]] = None
     modelName: str = Field("model", max_length=120)
+
+
+class SalesForecastRequest(BaseModel):
+    dataset: DatasetRef
+    level: Literal["model", "sku"] = "model"
+    horizon: int = Field(7, ge=1, le=28)
+    excludeZeroPrice: bool = True
+    subtractReturns: bool = False

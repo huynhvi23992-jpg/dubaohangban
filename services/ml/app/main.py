@@ -17,11 +17,11 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
 
-from . import codegen, drift, sandbox, serving, storage, workers
+from . import codegen, drift, sales_forecast, sandbox, serving, storage, workers
 from .config import get_settings
 from .jobs import JobManager, JobStore
 from .profiling import profile_dataframe
-from .schemas import BatchPredictRequest, CodegenRequest, DriftRequest, PredictRequest, ProfileRequest, SqlExtractRequest, TrainRequest
+from .schemas import BatchPredictRequest, CodegenRequest, DriftRequest, PredictRequest, ProfileRequest, SalesForecastRequest, SqlExtractRequest, TrainRequest
 
 structlog.configure(processors=[structlog.contextvars.merge_contextvars, structlog.processors.add_log_level, structlog.processors.TimeStamper(fmt="iso"), structlog.processors.JSONRenderer()])
 log = structlog.get_logger("ml")
@@ -133,6 +133,15 @@ async def profile(req: ProfileRequest) -> dict[str, Any]:
         if len(df) > req.sampleRows:
             df = df.sample(req.sampleRows, random_state=0)
         return profile_dataframe(df, req.targetColumn)
+
+    return await run_in_threadpool(work)
+
+
+@app.post("/v1/forecast/sales", dependencies=auth)
+async def forecast_sales(req: SalesForecastRequest) -> dict[str, Any]:
+    def work():
+        data = storage.read_bytes(req.dataset.uri)
+        return sales_forecast.run(data, req.dataset.format, level=req.level, horizon=req.horizon, exclude_zero_price=req.excludeZeroPrice, subtract_returns=req.subtractReturns)
 
     return await run_in_threadpool(work)
 

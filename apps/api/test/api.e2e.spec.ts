@@ -60,6 +60,17 @@ const mlMock = {
   codegen: vi.fn(async () => ({ 'train.py': 'print(1)' })),
   extractSql: vi.fn(),
   submitBatch: vi.fn(),
+  salesForecast: vi.fn(async () => ({
+    dataStart: '2026-10-20',
+    dataEnd: '2026-12-20',
+    forecastDates: ['2026-12-21', '2026-12-22'],
+    method: 'weighted_4w',
+    methodLabel: 'Trung bình có trọng số 4 tuần gần nhất',
+    seriesCount: 1,
+    totals: { forecastTotal: 12.5, last7Total: 11 },
+    backtest: { scores: { weighted_4w: { weeklyWape: 0.38, totalError: 0.2 } } },
+    series: [{ key: '169', name: 'QUẦN JEAN', forecast: [6, 6.5], forecastTotal: 12.5 }],
+  })),
 };
 
 const storageMock = {
@@ -234,6 +245,38 @@ describe('ModelForge API (e2e)', () => {
     const prof = await api().get(`/api/v1/workspaces/${ws}/datasets/versions/${versionId}/profile`).set({ authorization: `Bearer ${viewer.token}` });
     expect(prof.body.status).toBe('SUCCEEDED');
     expect(prof.body.profile.qualityScore).toBe(92);
+  });
+
+  it('creates multi-product sales forecasts with RBAC, audit and readable ML errors', async () => {
+    const path = `/api/v1/workspaces/${ws}/forecasts`;
+    const body = { datasetVersionId: versionId, name: 'Tuần tới' };
+    expect((await api().post(path).set({ authorization: `Bearer ${viewer.token}` }).send(body)).status).toBe(403);
+    expect((await api().post(path).set({ authorization: `Bearer ${owner.token}` }).send({ ...body, horizon: 90 })).status).toBe(400);
+
+    const res = await api().post(path).set({ authorization: `Bearer ${owner.token}` }).send(body);
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('SUCCEEDED');
+    expect(res.body.summary).toMatchObject({ forecastTotal: 12.5, seriesCount: 1, weeklyWape: 0.38, forecastFrom: '2026-12-21' });
+    expect(mlMock.salesForecast).toHaveBeenCalledWith(expect.stringContaining('s3://modelforge-test/'), 'csv', { level: 'model', horizon: 7, excludeZeroPrice: true, subtractReturns: false });
+
+    const list = await api().get(path).set({ authorization: `Bearer ${viewer.token}` });
+    expect(list.status).toBe(200);
+    expect(list.body[0]).not.toHaveProperty('result');
+    expect(list.body[0].datasetVersion.dataset.name).toBe('Churn');
+    const one = await api().get(`${path}/${res.body.id}`).set({ authorization: `Bearer ${viewer.token}` });
+    expect(one.body.result.series[0].key).toBe('169');
+
+    mlMock.salesForecast.mockRejectedValueOnce(new MlServiceError('bad', 400, { error: 'bad_request', detail: 'Cần ít nhất 21 ngày dữ liệu (hiện có 2 ngày)' }));
+    const bad = await api().post(path).set({ authorization: `Bearer ${owner.token}` }).send(body);
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toContain('Cần ít nhất 21 ngày');
+    const failed = await prisma.salesForecast.findFirst({ where: { workspaceId: ws, status: 'FAILED' } });
+    expect(failed?.error).toContain('21 ngày');
+
+    expect((await api().delete(`${path}/${res.body.id}`).set({ authorization: `Bearer ${viewer.token}` })).status).toBe(403);
+    expect((await api().delete(`${path}/${res.body.id}`).set({ authorization: `Bearer ${owner.token}` })).status).toBe(204);
+    expect((await api().get(`${path}/${res.body.id}`).set({ authorization: `Bearer ${owner.token}` })).status).toBe(404);
+    expect(await prisma.auditLog.count({ where: { workspaceId: ws, action: { in: ['forecast.created', 'forecast.deleted'] } } })).toBe(3);
   });
 
   it('turns a natural-language prompt into a validated AI plan (with injection-safe reconciliation)', async () => {

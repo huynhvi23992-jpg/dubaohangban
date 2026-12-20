@@ -66,10 +66,13 @@ def join(prefix: str, name: str) -> str:
 
 def read_dataframe(uri: str, fmt: str, nrows: int | None = None) -> pd.DataFrame:
     raw = io.BytesIO(read_bytes(uri))
-    if fmt == "csv":
-        return pd.read_csv(raw, nrows=nrows, low_memory=False)
-    if fmt == "excel":
-        return pd.read_excel(raw, nrows=nrows)
+    if fmt in ("csv", "excel"):
+        from .sales_forecast import maybe_normalize
+
+        # Sales-platform exports (e.g. Sapo) carry filter rows above the real
+        # header and customer contact columns: keep only the order lines.
+        df = pd.read_csv(raw, nrows=nrows, low_memory=False) if fmt == "csv" else pd.read_excel(raw, nrows=nrows)
+        return maybe_normalize(df)
     if fmt == "json":
         df = pd.read_json(raw)
         return df.head(nrows) if nrows else df

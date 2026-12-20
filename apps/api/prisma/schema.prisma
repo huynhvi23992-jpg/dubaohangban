@@ -77,6 +77,7 @@ model Workspace {
   deployments Deployment[]
   alerts      Alert[]
   auditLogs   AuditLog[]
+  forecasts   SalesForecast[]
 }
 
 model Membership {
@@ -230,6 +231,7 @@ model DatasetVersion {
   dataset       Dataset    @relation(fields: [datasetId], references: [id], onDelete: Cascade)
   projects      ModelProject[]
   runs          TrainingRun[]
+  forecasts     SalesForecast[]
 
   @@unique([datasetId, version])
 }
@@ -563,4 +565,27 @@ model AuditLog {
 
   @@index([workspaceId, createdAt])
   @@index([action])
+}
+
+// ─── Sales forecasting ──────────────────────────────────────────────────────
+
+/// Multi-product sales forecast computed from an order export. `result` holds
+/// only aggregated units per product per day (no order or customer data).
+model SalesForecast {
+  id               String         @id @default(uuid()) @db.Uuid
+  workspaceId      String         @db.Uuid
+  datasetVersionId String         @db.Uuid
+  name             String
+  params           Json
+  status           JobState       @default(RUNNING)
+  summary          Json?
+  result           Json?
+  error            String?
+  createdById      String?        @db.Uuid
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  workspace        Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetVersion   DatasetVersion @relation(fields: [datasetVersionId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
 }

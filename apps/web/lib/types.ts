@@ -251,3 +251,81 @@ export interface DriftReport {
   sampleSize: number;
   datasetDrift: boolean;
 }
+
+// ─── Sales forecasting ──────────────────────────────────────────────────────
+export interface ForecastSummary {
+  dataStart: string;
+  dataEnd: string;
+  forecastFrom: string;
+  forecastTo: string;
+  forecastTotal: number;
+  last7Total: number;
+  seriesCount: number;
+  method: string;
+  methodLabel: string;
+  weeklyWape?: number;
+}
+export interface ForecastParams {
+  level: 'model' | 'sku';
+  horizon: number;
+  excludeZeroPrice: boolean;
+  subtractReturns: boolean;
+}
+export interface ForecastSeries {
+  key: string;
+  name: string;
+  history: number[];
+  forecast: number[];
+  forecastTotal: number;
+  last7Total: number;
+  prev7Total: number;
+  totalUnits: number;
+  activeDays: number;
+  lowData: boolean;
+}
+export interface ForecastScore {
+  weeklyWape: number;
+  wape: number;
+  totalError: number;
+  mae: number;
+}
+export interface ForecastResult {
+  horizon: number;
+  level: 'model' | 'sku';
+  dataStart: string;
+  dataEnd: string;
+  dataDays: number;
+  historyDates: string[];
+  forecastDates: string[];
+  method: string;
+  methodLabel: string;
+  backtest: { days: number; windows: number; from: string; to: string; scores: Record<string, ForecastScore>; labels: Record<string, string> };
+  totals: { history: number[]; forecast: number[]; forecastTotal: number; last7Total: number; prev7Total: number };
+  seriesCount: number;
+  series: ForecastSeries[];
+  prep: {
+    lines: number;
+    orders: number;
+    cancelledOrders: number;
+    zeroPriceLines: number;
+    invalidLines: number;
+    returnedUnits: number;
+    usedLines: number;
+    usedUnits: number;
+    excludedTopItems: { name: string; units: number }[];
+  };
+}
+export interface SalesForecastItem {
+  id: string;
+  name: string;
+  status: string;
+  params: ForecastParams;
+  summary: ForecastSummary | null;
+  error: string | null;
+  createdAt: string;
+  datasetVersionId: string;
+  datasetVersion: { version: number; dataset: { id: string; name: string } };
+}
+export interface SalesForecastDetail extends SalesForecastItem {
+  result: ForecastResult | null;
+}

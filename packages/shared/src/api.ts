@@ -117,3 +117,15 @@ export const CreateEndpointKeySchema = z.object({ name: trimmed(80) });
 export const PredictSchema = z.object({
   records: z.array(z.record(z.string().max(256), z.union([z.string().max(10_000), z.number(), z.boolean(), z.null()]))).min(1).max(1000),
 });
+
+// ─── Sales forecasting (multi-product, from raw order exports) ──────────────
+export const FORECAST_LEVELS = ['model', 'sku'] as const;
+export const CreateSalesForecastSchema = z.object({
+  datasetVersionId: z.string({ required_error: 'Hãy chọn bộ dữ liệu đơn hàng' }).uuid('Hãy chọn bộ dữ liệu đơn hàng'),
+  name: safeText(120).pipe(z.string().min(1, 'Trường này là bắt buộc')),
+  level: z.enum(FORECAST_LEVELS).default('model'),
+  horizon: z.coerce.number().int().min(1, 'Tối thiểu 1 ngày').max(28, 'Tối đa 28 ngày').default(7),
+  excludeZeroPrice: z.boolean().default(true),
+  subtractReturns: z.boolean().default(false),
+});
+export type CreateSalesForecast = z.infer<typeof CreateSalesForecastSchema>;

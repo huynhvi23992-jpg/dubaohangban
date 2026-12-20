@@ -33,6 +33,8 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   const start = Math.floor(min / step) * step;
   const ticks: number[] = [];
   for (let v = start; v <= max + step * 0.001; v += step) ticks.push(Number(v.toPrecision(12)));
+  // The top tick must cover the maximum, otherwise the highest marks are clipped.
+  while ((ticks.at(-1) ?? start) < max - step * 0.001) ticks.push(Number(((ticks.at(-1) ?? start) + step).toPrecision(12)));
   return ticks;
 }
 
