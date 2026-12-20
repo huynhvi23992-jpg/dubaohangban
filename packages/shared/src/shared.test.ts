@@ -59,3 +59,16 @@ describe('RegisterSchema', () => {
     expect(ok.name).toBe('bAn/b');
   });
 });
+
+describe('Vietnamese validation messages', () => {
+  it('translates built-in Zod messages', async () => {
+    const { CreateProviderSchema, LoginSchema } = await import('./index');
+    const r = CreateProviderSchema.safeParse({ name: '', kind: 'OPENAI', apiKey: 'x', defaultModel: '' });
+    expect(r.success).toBe(false);
+    const msgs = r.success ? [] : r.error.issues.map((i) => i.message);
+    expect(msgs).toContain('Trường này là bắt buộc');
+    expect(msgs).toContain('Tối thiểu 8 ký tự');
+    const l = LoginSchema.safeParse({ email: 'not-an-email', password: 'x' });
+    expect(l.success ? '' : l.error.issues[0].message).toBe('Email không hợp lệ');
+  });
+});

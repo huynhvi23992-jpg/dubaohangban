@@ -1,7 +1,11 @@
 'use client';
 
-import type { ZodTypeAny, z } from 'zod';
+import { z, type ZodTypeAny } from 'zod';
+import { viErrorMap } from '@modelforge/shared';
 import { ApiError } from './api';
+
+// Web-local schemas use this package's Zod copy; give it the same Vietnamese messages.
+z.setErrorMap(viErrorMap);
 
 export type FieldErrors = Record<string, string>;
 
