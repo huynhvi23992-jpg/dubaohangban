@@ -23,6 +23,8 @@ const EnvSchema = z
     MASTER_KEY_ACTIVE_ID: z.string().min(1).default('k1'),
     ALLOW_PRIVATE_PROVIDER_URLS: bool.default(false),
     S3_ENDPOINT: z.string().url().optional().or(z.literal('').transform(() => undefined)),
+    // Optional public URL of the same bucket host, used only to sign browser download links.
+    S3_PUBLIC_ENDPOINT: z.string().url().optional().or(z.literal('').transform(() => undefined)),
     S3_REGION: z.string().default('us-east-1'),
     S3_BUCKET: z.string().default('modelforge'),
     S3_ACCESS_KEY_ID: z.string().optional(),

@@ -1,0 +1,18 @@
+groups:
+  - name: modelforge
+    rules:
+      - alert: ModelForgeTargetDown
+        expr: up{job=~"modelforge-.*"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} không phản hồi /metrics" }
+      - alert: ModelForgePredictLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(mf_ml_predict_seconds_bucket[5m])) by (le)) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "p95 độ trễ dự đoán của ML service > 500ms" }
+      - alert: ModelForgeMlErrors
+        expr: sum(rate(mf_ml_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(mf_ml_requests_total[5m])), 1e-9) > 0.05
+        for: 10m
+        labels: { severity: critical }
+        annotations: { summary: "Tỷ lệ lỗi 5xx của ML service > 5%" }

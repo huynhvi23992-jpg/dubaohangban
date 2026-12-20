@@ -1,0 +1,31 @@
+# Run before each rollout: kubectl -n modelforge delete job modelforge-migrate --ignore-not-found && kubectl apply -k infra/k8s
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: modelforge-migrate
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata: { labels: { app: modelforge-migrate } }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 }
+      containers:
+        - name: migrate
+          image: modelforge/api-migrate:latest
+          envFrom:
+            - configMapRef: { name: modelforge-config }
+            - secretRef: { name: modelforge-secrets }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes: [{ name: tmp, emptyDir: {} }]

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml
+  labels: { app: ml }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: ml } }
+  template:
+    metadata:
+      labels: { app: ml, tier: ml }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001 }
+      containers:
+        - name: ml
+          image: modelforge/ml:latest
+          ports: [{ name: http, containerPort: 8000 }]
+          env:
+            - { name: NODE_ENV, valueFrom: { configMapKeyRef: { name: modelforge-config, key: NODE_ENV } } }
+            - { name: ML_MAX_CONCURRENT_JOBS, valueFrom: { configMapKeyRef: { name: modelforge-config, key: ML_MAX_CONCURRENT_JOBS } } }
+            - { name: ML_SANDBOX_TIMEOUT_SEC, valueFrom: { configMapKeyRef: { name: modelforge-config, key: ML_SANDBOX_TIMEOUT_SEC } } }
+            - { name: ML_SANDBOX_MEMORY_MB, valueFrom: { configMapKeyRef: { name: modelforge-config, key: ML_SANDBOX_MEMORY_MB } } }
+            - { name: S3_REGION, valueFrom: { configMapKeyRef: { name: modelforge-config, key: S3_REGION } } }
+            # Only the secrets the ML service needs (not JWT/MASTER_KEYS/DATABASE_URL).
+            - { name: ML_SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: modelforge-secrets, key: ML_SERVICE_TOKEN } } }
+            - { name: REDIS_URL, valueFrom: { secretKeyRef: { name: modelforge-secrets, key: REDIS_URL } } }
+            - { name: S3_ENDPOINT, valueFrom: { secretKeyRef: { name: modelforge-secrets, key: S3_ENDPOINT, optional: true } } }
+            - { name: S3_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: modelforge-secrets, key: S3_ACCESS_KEY_ID } } }
+            - { name: S3_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: modelforge-secrets, key: S3_SECRET_ACCESS_KEY } } }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          readinessProbe: { httpGet: { path: /ready, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 30, periodSeconds: 20 }
+          resources:
+            requests: { cpu: "1", memory: 2Gi }
+            limits: { cpu: "4", memory: 6Gi }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 10Gi } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ml, labels: { app: ml } }
+spec:
+  selector: { app: ml }
+  ports: [{ name: http, port: 8000, targetPort: http }]

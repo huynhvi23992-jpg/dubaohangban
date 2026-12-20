@@ -1,0 +1,24 @@
+# kubectl apply -k infra/k8s
+# Secrets are NOT in this repo. Create them first, e.g.:
+#   kubectl -n modelforge create secret generic modelforge-secrets --from-env-file=.env.production
+# Postgres, Redis and S3 are expected to be managed services (or separate charts); point the
+# ConfigMap/Secret at them. Image names are placeholders: override with `kustomize edit set image`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: modelforge
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - migrate-job.yaml
+  - api.yaml
+  - worker.yaml
+  - ml.yaml
+  - web.yaml
+  - hpa.yaml
+  - networkpolicy.yaml
+  - pdb.yaml
+images:
+  - { name: modelforge/api, newName: ghcr.io/your-org/modelforge-api, newTag: latest }
+  - { name: modelforge/api-migrate, newName: ghcr.io/your-org/modelforge-api-migrate, newTag: latest }
+  - { name: modelforge/web, newName: ghcr.io/your-org/modelforge-web, newTag: latest }
+  - { name: modelforge/ml, newName: ghcr.io/your-org/modelforge-ml, newTag: latest }

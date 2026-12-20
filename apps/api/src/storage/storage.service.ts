@@ -10,15 +10,18 @@ import { APP_CONFIG, AppConfig } from '../config/config';
 export class StorageService {
   readonly bucket: string;
   private readonly s3: S3Client;
+  /** Signs browser download links; differs from `s3` when the internal endpoint is not reachable by users. */
+  private readonly signer: S3Client;
 
   constructor(@Inject(APP_CONFIG) cfg: AppConfig) {
     this.bucket = cfg.S3_BUCKET;
-    this.s3 = new S3Client({
+    const base = {
       region: cfg.S3_REGION,
-      endpoint: cfg.S3_ENDPOINT,
       forcePathStyle: cfg.S3_FORCE_PATH_STYLE,
       credentials: cfg.S3_ACCESS_KEY_ID && cfg.S3_SECRET_ACCESS_KEY ? { accessKeyId: cfg.S3_ACCESS_KEY_ID, secretAccessKey: cfg.S3_SECRET_ACCESS_KEY } : undefined,
-    });
+    };
+    this.s3 = new S3Client({ ...base, endpoint: cfg.S3_ENDPOINT });
+    this.signer = cfg.S3_PUBLIC_ENDPOINT ? new S3Client({ ...base, endpoint: cfg.S3_PUBLIC_ENDPOINT }) : this.s3;
   }
 
   uri(key: string): string {
@@ -59,7 +62,7 @@ export class StorageService {
   /** Short-lived download link; callers must audit the access. */
   presignedGet(key: string, filename: string, expiresIn = 300): Promise<string> {
     const safe = filename.replace(/[^\w.\-]+/g, '_');
-    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: `attachment; filename="${safe}"` }), { expiresIn });
+    return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: `attachment; filename="${safe}"` }), { expiresIn });
   }
 
   async ping(): Promise<boolean> {

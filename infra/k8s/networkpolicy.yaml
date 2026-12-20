@@ -1,0 +1,80 @@
+# Default deny, then open only what each tier needs.
+# Adjust the CIDRs/ports for your managed Postgres, Redis and S3 endpoints.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-dns }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# Web: ingress from the ingress controller; egress only to the API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: web }
+spec:
+  podSelector: { matchLabels: { app: web } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ port: 3000 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: api } } }]
+      ports: [{ port: 4000 }]
+---
+# API + worker: called by web (and Prometheus); egress to ML, data stores, and HTTPS for AI providers/S3.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: backend }
+spec:
+  podSelector: { matchLabels: { tier: backend } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: web } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports: [{ port: 4000 }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: ml } } }]
+      ports: [{ port: 8000 }]
+    - to: [{ ipBlock: { cidr: 10.0.0.0/8 } }] # managed Postgres / Redis inside the VPC
+      ports: [{ port: 5432 }, { port: 6379 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] } }] # AI providers + S3, never cloud metadata
+      ports: [{ port: 443 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } } }]
+      ports: [{ port: 4318 }]
+---
+# ML: NO internet egress. Only Redis (job state/events) and the object store inside the VPC.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: ml-no-egress }
+spec:
+  podSelector: { matchLabels: { app: ml } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { tier: backend } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+      ports: [{ port: 8000 }]
+  egress:
+    - to: [{ ipBlock: { cidr: 10.0.0.0/8 } }] # Redis + in-VPC S3/MinIO endpoint (use a VPC endpoint for AWS S3)
+      ports: [{ port: 6379 }, { port: 9000 }, { port: 443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: migrate }
+spec:
+  podSelector: { matchLabels: { app: modelforge-migrate } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 10.0.0.0/8 } }]
+      ports: [{ port: 5432 }]

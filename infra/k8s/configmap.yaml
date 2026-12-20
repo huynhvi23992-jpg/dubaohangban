@@ -1,0 +1,24 @@
+# Non-secret configuration only. Secrets (DATABASE_URL, REDIS_URL with password, JWT_ACCESS_SECRET,
+# MASTER_KEYS, S3 keys, ML_SERVICE_TOKEN, SMTP_URL) come from the `modelforge-secrets` Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: modelforge-config
+data:
+  NODE_ENV: production
+  API_PORT: "4000"
+  WEB_URL: https://modelforge.example.com
+  CORS_ORIGINS: https://modelforge.example.com
+  JWT_ACCESS_TTL: 15m
+  JWT_REFRESH_TTL_DAYS: "14"
+  MASTER_KEY_ACTIVE_ID: k1
+  ALLOW_PRIVATE_PROVIDER_URLS: "false"
+  S3_REGION: us-east-1
+  S3_BUCKET: modelforge
+  S3_FORCE_PATH_STYLE: "true"
+  ML_SERVICE_URL: http://ml:8000
+  MAX_UPLOAD_MB: "200"
+  LOG_LEVEL: info
+  ML_MAX_CONCURRENT_JOBS: "2"
+  ML_SANDBOX_TIMEOUT_SEC: "120"
+  ML_SANDBOX_MEMORY_MB: "2048"

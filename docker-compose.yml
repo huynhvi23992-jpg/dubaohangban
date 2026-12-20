@@ -1,0 +1,206 @@
+# ModelForge – full local/on-prem stack.
+#   cp .env.example .env   # fill in every empty secret
+#   docker compose up -d --build
+# Web: http://localhost:3000 · Grafana: http://localhost:3001 (bound to localhost only)
+#
+# Networks: `data` is internal (no internet egress): Postgres, Redis, MinIO and the ML service live
+# only there, so training/sandbox code can never reach the internet. `edge` carries user traffic and
+# the API's outbound calls to AI providers.
+
+x-api-env: &api-env
+  NODE_ENV: production
+  API_PORT: "4000"
+  WEB_URL: ${WEB_URL:-http://localhost:3000}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-modelforge}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-modelforge}?schema=public
+  REDIS_URL: redis://redis:6379
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET}
+  JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+  JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-14}
+  MASTER_KEYS: ${MASTER_KEYS:?set MASTER_KEYS}
+  MASTER_KEY_ACTIVE_ID: ${MASTER_KEY_ACTIVE_ID:-k1}
+  ALLOW_PRIVATE_PROVIDER_URLS: ${ALLOW_PRIVATE_PROVIDER_URLS:-false}
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${S3_BUCKET:-modelforge}
+  S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+  S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+  S3_FORCE_PATH_STYLE: "true"
+  ML_SERVICE_URL: http://ml:8000
+  ML_SERVICE_TOKEN: ${ML_SERVICE_TOKEN:?set ML_SERVICE_TOKEN}
+  SMTP_URL: ${SMTP_URL:-}
+  MAIL_FROM: ${MAIL_FROM:-ModelForge <no-reply@example.com>}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  tmpfs: ["/tmp"]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-modelforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-modelforge}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    volumes: [miniodata:/data]
+    # Port 9000 is published only so browsers can follow presigned download links.
+    ports: ["127.0.0.1:9000:9000"]
+    networks: [data, edge]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      S3_BUCKET: ${S3_BUCKET:-modelforge}
+    entrypoint: ["/bin/sh", "-c", "mc alias set local http://minio:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mc mb --ignore-existing local/$$S3_BUCKET && mc anonymous set none local/$$S3_BUCKET && mc encrypt set sse-s3 local/$$S3_BUCKET || true"]
+    networks: [data]
+    restart: "no"
+
+  migrate:
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: migrate }
+    environment: *api-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+    restart: "no"
+
+  ml:
+    <<: *hardening
+    build: { context: services/ml }
+    environment:
+      NODE_ENV: production
+      ML_SERVICE_TOKEN: ${ML_SERVICE_TOKEN:?set ML_SERVICE_TOKEN}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      ML_MAX_CONCURRENT_JOBS: ${ML_MAX_CONCURRENT_JOBS:-2}
+      ML_SANDBOX_TIMEOUT_SEC: ${ML_SANDBOX_TIMEOUT_SEC:-120}
+      ML_SANDBOX_MEMORY_MB: ${ML_SANDBOX_MEMORY_MB:-2048}
+      LOG_LEVEL: INFO
+    depends_on:
+      redis: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    networks: [data]
+    deploy:
+      resources:
+        limits: { cpus: "4", memory: 6g }
+
+  api:
+    <<: *hardening
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: runtime }
+    environment:
+      <<: *api-env
+      OTEL_SERVICE_NAME: modelforge-api
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      ml: { condition: service_started }
+    networks: [data, edge]
+
+  worker:
+    <<: *hardening
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: runtime }
+    command: ["node", "dist/src/worker.js"]
+    environment:
+      <<: *api-env
+      OTEL_SERVICE_NAME: modelforge-worker
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [data, edge]
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args: { API_INTERNAL_URL: http://api:4000 }
+    tmpfs: ["/tmp", "/app/apps/web/.next/cache"]
+    depends_on: [api]
+    ports: ["${WEB_PORT:-3000}:3000"]
+    networks: [edge]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    restart: unless-stopped
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./infra/otel/config.yaml:/etc/otel/config.yaml:ro"]
+    networks: [data, edge]
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    networks: [data, edge]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on: [prometheus]
+    networks: [edge, data]
+
+networks:
+  data:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  miniodata: {}
+  promdata: {}
+  grafanadata: {}
