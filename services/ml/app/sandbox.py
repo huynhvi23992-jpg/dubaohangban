@@ -78,12 +78,18 @@ RUNNER = textwrap.dedent(
     resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024 * 1024, 512 * 1024 * 1024))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    import pandas as pd
+    import pyarrow as pa
+    # Threads count against RLIMIT_NPROC for non-root users, so size Arrow's
+    # pools and load the data before forbidding new processes/threads;
+    # otherwise Arrow blocks forever waiting for a worker it cannot spawn.
+    pa.set_cpu_count(1)
+    pa.set_io_thread_count(1)
+    df = pd.read_parquet(sys.argv[1])
     try:
         resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
     except (ValueError, OSError):
         pass
-    import pandas as pd
-    df = pd.read_parquet(sys.argv[1])
     src = open("snippet.py").read()
     ns = {"pd": pd, "__builtins__": {k: __builtins__[k] if isinstance(__builtins__, dict) else getattr(__builtins__, k)
           for k in ("len", "range", "min", "max", "sum", "abs", "round", "int", "float", "str", "bool", "list", "dict",
@@ -113,7 +119,7 @@ def run_transform(code: str, df: pd.DataFrame, timeout_sec: int = 120, memory_mb
         (work / "snippet.py").write_text(code)
         (work / "runner.py").write_text(RUNNER)
         df.to_parquet(work / "in.parquet", index=False)
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1"}
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1", "ARROW_DEFAULT_MEMORY_POOL": "system"}
         # -I isolates from user site / env vars; the venv's site-packages still provide pandas.
         proc = subprocess.run(
             [sys.executable, "-I", "runner.py", "in.parquet", "out.parquet", str(timeout_sec), str(memory_mb)],
