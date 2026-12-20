@@ -56,7 +56,7 @@ export function Field({ label, hint, error, children, id }: { label: string; hin
   );
 }
 
-const inputCls = 'w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-fg placeholder:text-subtle aria-[invalid=true]:border-danger';
+const inputCls = 'w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg placeholder:text-subtle aria-[invalid=true]:border-danger';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(({ className, ...p }, ref) => <input ref={ref} className={clsx(inputCls, 'h-10', className)} {...p} />);
 Input.displayName = 'Input';

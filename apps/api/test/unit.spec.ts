@@ -142,3 +142,11 @@ describe('provider adapters', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BigInt JSON serialization', () => {
+  it('serializes Prisma BigInt fields (e.g. sizeBytes) without throwing', async () => {
+    await import('../src/common/bigint-json');
+    expect(JSON.stringify({ sizeBytes: 1234n })).toBe('{"sizeBytes":1234}');
+    expect(JSON.stringify({ big: 2n ** 60n })).toBe(`{"big":"${(2n ** 60n).toString()}"}`);
+  });
+});

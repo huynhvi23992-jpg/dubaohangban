@@ -17,3 +17,4 @@ playwright-report/
 test-results/
 /data/
 *.joblib
+apps/web/e2e/.auth/

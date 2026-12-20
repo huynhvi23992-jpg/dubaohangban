@@ -9,7 +9,7 @@ import { LineChart } from '@/components/charts';
 import { useToast } from '@/components/toast';
 import { Button, Card, EmptyState, ErrorState, LoadingState, Modal, PageHeader, Progress, StatusBadge, Table, Td } from '@/components/ui';
 import { api, streamEvents } from '@/lib/api';
-import { ALGO_LABELS, fmtBytes, fmtDate, fmtMetric } from '@/lib/format';
+import { ALGO_LABELS, fmtBytes, fmtDate, fmtMetric, fmtNumber } from '@/lib/format';
 import { errMsg } from '@/lib/forms';
 import { useSession, useWsApi } from '@/lib/hooks';
 import { useCan } from '@/lib/perm';
@@ -58,7 +58,7 @@ export default function RunPage() {
               const d = (data ?? {}) as Record<string, unknown>;
               if (type === 'progress') {
                 const progress = typeof d.progress === 'number' ? d.progress : undefined;
-                const message = String(d.message ?? d.type ?? '');
+                const message = d.type === 'succeeded' ? 'Hoàn tất' : String(d.message ?? d.type ?? '');
                 if (progress != null) setLive({ progress, message });
                 if (message) setLog((l) => [...l.slice(-300), { at: Date.now(), message, progress, kind: String(d.type ?? '') }]);
                 if (d.type === 'candidate_finished' && primary) {
@@ -94,7 +94,9 @@ export default function RunPage() {
   }, [workspaceId, id, done, Boolean(run.data), primary]);
 
   useEffect(() => {
-    logRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+    // Scroll only the log box, never the page.
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [log.length]);
 
   if (run.loading && !run.data) return <LoadingState rows={5} />;
@@ -205,7 +207,7 @@ export default function RunPage() {
                   </Td>
                   <Td>{c.status === 'ok' ? <StatusBadge status="SUCCEEDED" /> : <StatusBadge status="FAILED" label={c.status} />}</Td>
                   <Td className="tabular-nums">{primary ? fmtMetric(c.metrics[primary]) : '—'}</Td>
-                  <Td className="tabular-nums">{c.trainingTimeSec ?? '—'}</Td>
+                  <Td className="tabular-nums">{fmtNumber(c.trainingTimeSec, 1)}</Td>
                 </tr>
               ))}
             </Table>
