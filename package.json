@@ -1,0 +1,17 @@
+{
+  "name": "modelforge",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "pnpm --filter @modelforge/shared build && pnpm -r --filter !@modelforge/shared build",
+    "build:shared": "pnpm --filter @modelforge/shared build",
+    "dev": "pnpm build:shared && pnpm -r --parallel --filter !@modelforge/shared dev",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm build:shared && pnpm -r test",
+    "db:migrate": "pnpm --filter @modelforge/api prisma:migrate",
+    "db:seed": "pnpm --filter @modelforge/api prisma:seed"
+  }
+}

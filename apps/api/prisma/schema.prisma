@@ -1,0 +1,566 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Identity & tenancy ─────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  DATA_SCIENTIST
+  DEVELOPER
+  VIEWER
+}
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique
+  passwordHash    String
+  name            String
+  avatarUrl       String?
+  emailVerifiedAt DateTime?
+  failedLogins    Int       @default(0)
+  lockedUntil     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  memberships    Membership[]
+  refreshTokens  RefreshToken[]
+  resetTokens    PasswordResetToken[]
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  familyId   String    @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?   @db.Uuid
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Workspace {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  providers   ProviderConnection[]
+  secrets     Secret[]
+  datasets    Dataset[]
+  projects    ModelProject[]
+  models      RegisteredModel[]
+  deployments Deployment[]
+  alerts      Alert[]
+  auditLogs   AuditLog[]
+}
+
+model Membership {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  workspaceId String    @db.Uuid
+  role        Role
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+// ─── Secrets (envelope-encrypted, versioned) ────────────────────────────────
+
+enum SecretPurpose {
+  PROVIDER_API_KEY
+  DATA_CONNECTION
+}
+
+model Secret {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @db.Uuid
+  ref         String        // e.g. "provider:<id>" – stable across rotations
+  purpose     SecretPurpose
+  version     Int
+  ciphertext  Bytes
+  iv          Bytes
+  authTag     Bytes
+  wrappedDek  Bytes
+  kekId       String
+  last4       String
+  active      Boolean       @default(true)
+  createdById String?       @db.Uuid
+  createdAt   DateTime      @default(now())
+  revokedAt   DateTime?
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([ref, version])
+  @@index([workspaceId, ref, active])
+}
+
+// ─── AI providers ───────────────────────────────────────────────────────────
+
+enum ProviderKind {
+  OPENAI
+  ANTHROPIC
+  GEMINI
+  AZURE_OPENAI
+  HUGGINGFACE
+  OPENAI_COMPATIBLE
+}
+
+enum ProviderStatus {
+  UNKNOWN
+  HEALTHY
+  DEGRADED
+  DOWN
+}
+
+model ProviderConnection {
+  id                  String         @id @default(uuid()) @db.Uuid
+  workspaceId         String         @db.Uuid
+  name                String
+  kind                ProviderKind
+  baseUrl             String?
+  defaultModel        String
+  config              Json           @default("{}")
+  secretRef           String
+  status              ProviderStatus @default(UNKNOWN)
+  lastHealthAt        DateTime?
+  lastHealthLatencyMs Int?
+  lastHealthError     String?
+  monthlyRequestLimit Int?
+  monthlyTokenLimit   BigInt?
+  createdById         String?        @db.Uuid
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  deletedAt           DateTime?
+  workspace           Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  usage               ProviderUsage[]
+
+  @@index([workspaceId])
+}
+
+model ProviderUsage {
+  id               String             @id @default(uuid()) @db.Uuid
+  connectionId     String             @db.Uuid
+  period           String             // YYYY-MM
+  requests         Int                @default(0)
+  failures         Int                @default(0)
+  promptTokens     BigInt             @default(0)
+  completionTokens BigInt             @default(0)
+  connection       ProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, period])
+}
+
+// ─── Data ───────────────────────────────────────────────────────────────────
+
+enum DataSourceKind {
+  UPLOAD
+  SQL
+  GOOGLE_SHEETS
+  S3
+}
+
+enum JobState {
+  PENDING
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model Dataset {
+  id          String           @id @default(uuid()) @db.Uuid
+  workspaceId String           @db.Uuid
+  name        String
+  description String?
+  sourceKind  DataSourceKind
+  sourceConfig Json            @default("{}") // never holds secrets; see secretRef
+  secretRef   String?
+  createdById String?          @db.Uuid
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  deletedAt   DateTime?
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions    DatasetVersion[]
+
+  @@index([workspaceId])
+}
+
+model DatasetVersion {
+  id            String     @id @default(uuid()) @db.Uuid
+  datasetId     String     @db.Uuid
+  version       Int
+  storageKey    String
+  format        String
+  sizeBytes     BigInt
+  sha256        String?
+  rowCount      Int?
+  columnCount   Int?
+  profile       Json?
+  profileStatus JobState   @default(PENDING)
+  profileError  String?
+  createdAt     DateTime   @default(now())
+  dataset       Dataset    @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  projects      ModelProject[]
+  runs          TrainingRun[]
+
+  @@unique([datasetId, version])
+}
+
+// ─── Model building ─────────────────────────────────────────────────────────
+
+enum ProjectStatus {
+  DRAFT
+  PLANNING
+  PLANNED
+  TRAINING
+  TRAINED
+  FAILED
+}
+
+model ModelProject {
+  id                   String         @id @default(uuid()) @db.Uuid
+  workspaceId          String         @db.Uuid
+  name                 String
+  prompt               String
+  status               ProjectStatus  @default(DRAFT)
+  datasetVersionId     String         @db.Uuid
+  providerConnectionId String?        @db.Uuid
+  targetColumn         String?
+  problemType          String?
+  constraints          Json           @default("{}")
+  createdById          String?        @db.Uuid
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+  workspace            Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetVersion       DatasetVersion @relation(fields: [datasetVersionId], references: [id])
+  plans                ModelPlan[]
+  runs                 TrainingRun[]
+  artifacts            GeneratedArtifact[]
+
+  @@index([workspaceId, createdAt])
+}
+
+model ModelPlan {
+  id                   String       @id @default(uuid()) @db.Uuid
+  projectId            String       @db.Uuid
+  version              Int
+  spec                 Json
+  source               String       // "ai:<provider>:<model>" | "heuristic" | "user_edit"
+  providerConnectionId String?      @db.Uuid
+  promptTokens         Int?
+  completionTokens     Int?
+  warnings             Json         @default("[]")
+  createdById          String?      @db.Uuid
+  createdAt            DateTime     @default(now())
+  project              ModelProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  runs                 TrainingRun[]
+
+  @@unique([projectId, version])
+}
+
+enum ArtifactKind {
+  TRAINING_CODE
+  REQUIREMENTS
+  SPEC
+  MODEL_CARD
+  EVALUATION_REPORT
+  DEPLOYMENT_CONFIG
+  MODEL_BINARY
+}
+
+model GeneratedArtifact {
+  id         String       @id @default(uuid()) @db.Uuid
+  projectId  String       @db.Uuid
+  runId      String?      @db.Uuid
+  kind       ArtifactKind
+  name       String
+  version    Int
+  storageKey String
+  sha256     String
+  sizeBytes  Int
+  createdAt  DateTime     @default(now())
+  project    ModelProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, kind])
+}
+
+model TrainingRun {
+  id               String         @id @default(uuid()) @db.Uuid
+  projectId        String         @db.Uuid
+  planId           String         @db.Uuid
+  datasetVersionId String         @db.Uuid
+  status           JobState       @default(QUEUED)
+  progress         Float          @default(0)
+  message          String?
+  error            String?
+  seed             Int
+  result           Json?
+  queuedById       String?        @db.Uuid
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  project          ModelProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  plan             ModelPlan      @relation(fields: [planId], references: [id])
+  datasetVersion   DatasetVersion @relation(fields: [datasetVersionId], references: [id])
+  candidates       ModelCandidate[]
+  modelVersions    ModelVersion[]
+
+  @@index([projectId, createdAt])
+}
+
+model ModelCandidate {
+  id                String      @id @default(uuid()) @db.Uuid
+  runId             String      @db.Uuid
+  algorithm         String
+  status            String
+  params            Json        @default("{}")
+  metrics           Json        @default("{}")
+  confusionMatrix   Json?
+  featureImportance Json        @default("[]")
+  trainingTimeSec   Float?
+  error             String?
+  isBest            Boolean     @default(false)
+  run               TrainingRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+}
+
+// ─── Registry ───────────────────────────────────────────────────────────────
+
+enum ModelStage {
+  NONE
+  STAGING
+  PRODUCTION
+  ARCHIVED
+}
+
+model RegisteredModel {
+  id          String         @id @default(uuid()) @db.Uuid
+  workspaceId String         @db.Uuid
+  projectId   String?        @db.Uuid
+  name        String
+  createdAt   DateTime       @default(now())
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions    ModelVersion[]
+
+  @@unique([workspaceId, name])
+}
+
+model ModelVersion {
+  id                String          @id @default(uuid()) @db.Uuid
+  registeredModelId String          @db.Uuid
+  version           Int
+  runId             String          @db.Uuid
+  datasetVersionId  String          @db.Uuid
+  algorithm         String
+  params            Json
+  metrics           Json
+  signature         Json
+  artifactKey       String
+  artifactSha256    String
+  stage             ModelStage      @default(NONE)
+  createdById       String?         @db.Uuid
+  createdAt         DateTime        @default(now())
+  registeredModel   RegisteredModel @relation(fields: [registeredModelId], references: [id], onDelete: Cascade)
+  run               TrainingRun     @relation(fields: [runId], references: [id])
+  revisions         DeploymentRevision[]
+
+  @@unique([registeredModelId, version])
+}
+
+// ─── Deployment & serving ───────────────────────────────────────────────────
+
+enum Environment {
+  STAGING
+  PRODUCTION
+}
+
+enum DeploymentStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  STOPPED
+}
+
+enum RevisionStatus {
+  PENDING_APPROVAL
+  REJECTED
+  ACTIVE
+  SUPERSEDED
+  ROLLED_BACK
+}
+
+model Deployment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  workspaceId        String           @db.Uuid
+  name               String
+  slug               String           @unique
+  environment        Environment
+  status             DeploymentStatus @default(PENDING_APPROVAL)
+  activeRevisionId   String?          @db.Uuid
+  rateLimitPerMinute Int              @default(600)
+  logPayloads        Boolean          @default(false)
+  createdById        String?          @db.Uuid
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  workspace          Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  revisions          DeploymentRevision[]
+  apiKeys            EndpointApiKey[]
+  predictionLogs     PredictionLog[]
+  batchJobs          BatchJob[]
+  snapshots          MonitoringSnapshot[]
+
+  @@index([workspaceId])
+}
+
+model DeploymentRevision {
+  id             String         @id @default(uuid()) @db.Uuid
+  deploymentId   String         @db.Uuid
+  revision       Int
+  modelVersionId String         @db.Uuid
+  status         RevisionStatus @default(PENDING_APPROVAL)
+  requestedById  String?        @db.Uuid
+  reviewedById   String?        @db.Uuid
+  reviewComment  String?
+  reviewedAt     DateTime?
+  activatedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  deployment     Deployment     @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  modelVersion   ModelVersion   @relation(fields: [modelVersionId], references: [id])
+
+  @@unique([deploymentId, revision])
+}
+
+model EndpointApiKey {
+  id           String     @id @default(uuid()) @db.Uuid
+  deploymentId String     @db.Uuid
+  name         String
+  prefix       String     @unique
+  keyHash      String
+  last4        String
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  createdById  String?    @db.Uuid
+  createdAt    DateTime   @default(now())
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+}
+
+model PredictionLog {
+  id           String     @id @default(uuid()) @db.Uuid
+  deploymentId String     @db.Uuid
+  revisionId   String?    @db.Uuid
+  apiKeyId     String?    @db.Uuid
+  statusCode   Int
+  latencyMs    Int
+  recordCount  Int
+  input        Json?      // only when deployment.logPayloads, redacted
+  output       Json?
+  error        String?
+  correlationId String?
+  createdAt    DateTime   @default(now())
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@index([deploymentId, createdAt])
+}
+
+model BatchJob {
+  id           String     @id @default(uuid()) @db.Uuid
+  deploymentId String     @db.Uuid
+  status       JobState   @default(QUEUED)
+  inputKey     String
+  outputKey    String?
+  rowCount     Int?
+  progress     Float      @default(0)
+  error        String?
+  createdById  String?    @db.Uuid
+  createdAt    DateTime   @default(now())
+  finishedAt   DateTime?
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+}
+
+// ─── Monitoring & audit ─────────────────────────────────────────────────────
+
+model MonitoringSnapshot {
+  id             String     @id @default(uuid()) @db.Uuid
+  deploymentId   String     @db.Uuid
+  windowStart    DateTime
+  windowEnd      DateTime
+  requests       Int
+  errors         Int
+  p50LatencyMs   Float?
+  p95LatencyMs   Float?
+  p99LatencyMs   Float?
+  drift          Json?
+  createdAt      DateTime   @default(now())
+  deployment     Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@index([deploymentId, windowStart])
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model Alert {
+  id             String        @id @default(uuid()) @db.Uuid
+  workspaceId    String        @db.Uuid
+  deploymentId   String?       @db.Uuid
+  severity       AlertSeverity
+  type           String
+  message        String
+  acknowledgedAt DateTime?
+  acknowledgedBy String?       @db.Uuid
+  createdAt      DateTime      @default(now())
+  workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+model AuditLog {
+  id            String     @id @default(uuid()) @db.Uuid
+  workspaceId   String?    @db.Uuid
+  actorId       String?    @db.Uuid
+  actorType     String     @default("user") // user | api_key | system
+  action        String
+  resourceType  String?
+  resourceId    String?
+  outcome       String     @default("success")
+  metadata      Json       @default("{}")
+  ip            String?
+  userAgent     String?
+  correlationId String?
+  createdAt     DateTime   @default(now())
+  workspace     Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([action])
+}

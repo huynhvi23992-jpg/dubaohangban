@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design tokens. Text pairs meet WCAG AA (≥ 4.5:1) on their surfaces in both themes. */
+:root {
+  color-scheme: light;
+  --bg: 247 247 248;
+  --surface: 255 255 255;
+  --muted: 241 242 244;
+  --border: 222 224 228;
+  --fg: 25 25 25;
+  --subtle: 92 92 92;
+  --primary: 27 100 190;
+  --primary-fg: 255 255 255;
+  --danger: 198 40 40;
+  --success: 0 108 16;
+  --warning: 146 90 0;
+
+  /* Chart roles (reference palette, validated; light steps) */
+  --viz-surface: #ffffff;
+  --viz-grid: #e6e6e6;
+  --viz-axis: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --seq-100: #cce3fd;
+  --seq-700: #0e3d7e;
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: 14 14 15;
+  --surface: 25 25 25;
+  --muted: 36 37 39;
+  --border: 56 57 61;
+  --fg: 239 239 239;
+  --subtle: 170 170 170;
+  --primary: 81 156 237;
+  --primary-fg: 10 10 10;
+  --danger: 235 98 99;
+  --success: 10 172 35;
+  --warning: 251 179 21;
+
+  --viz-surface: #191919;
+  --viz-grid: #333333;
+  --viz-axis: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --seq-100: #1d2a3a;
+  --seq-700: #84b9f3;
+}
+
+html,
+body {
+  background: rgb(var(--bg));
+  color: rgb(var(--fg));
+}
+
+/* Visible keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid rgb(var(--primary));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .viz-mark {
+    forced-color-adjust: none;
+  }
+}
+
+.sr-only-focusable:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
