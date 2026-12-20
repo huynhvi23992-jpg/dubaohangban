@@ -26,6 +26,7 @@ PRODUCTS = {
 COLORS = ["DEN", "TRANG"]
 SIZES = ["M", "L"]
 FAKE_PHONE = "0900000"
+BULK_UNITS = 500
 
 
 def build_raw(days: int = 56, seed: int = 0, start: str = "2026-10-01") -> pd.DataFrame:
@@ -53,6 +54,11 @@ def build_raw(days: int = 56, seed: int = 0, start: str = "2026-10-01") -> pd.Da
                         "55", "BAO TEST", "Sản phẩm thường", 1, 0, None, None, cust, phone, f"{order_no} Đường Giả", "TP HCM", None, None, None, None]
                 rows += [line, gift]
                 order_no += 1
+        if t == days // 2:  # one wholesale order that must not count as retail demand
+            stamp = (day + pd.Timedelta(hours=10)).strftime("%d/%m/%Y %H:%M:%S")
+            rows.append([order_no, f"SON{order_no:05d}", stamp, stamp, "Hỏa Tốc", "", "Hoàn thành", "", "", "", "Chưa trả hàng", "Khách sỉ", f"{FAKE_PHONE}999", "NV A",
+                         "101-DEN-M", "ÁO POLO TEST - DEN - M", "Sản phẩm thường", BULK_UNITS, 350_000 * BULK_UNITS, 0, 0, "Khách sỉ", f"{FAKE_PHONE}999", "Kho sỉ", "TP HCM", None, None, None, None])
+            order_no += 1
     width = len(HEADER)
     meta = [[None] * width for _ in range(6)]
     meta[0][1] = "Danh sách đơn hàng"

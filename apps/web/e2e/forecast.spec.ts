@@ -47,6 +47,8 @@ test('dự báo bán hàng nhiều sản phẩm từ file đơn hàng kiểu Sap
   await expect(table).not.toContainText('BAO TEST'); // 0đ packaging excluded
   await expect(page.locator('body')).not.toContainText('0900000'); // no customer phone
   await expect(page.getByText(/Đã loại \d+ đơn huỷ/)).toBeVisible();
+  await expect(page.getByText(/Đã bỏ 1 đơn sỉ/)).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Nên chuẩn bị' })).toBeVisible();
   await shot(page, '11-forecast-detail');
 
   // Drill into one product.

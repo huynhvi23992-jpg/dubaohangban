@@ -67,8 +67,8 @@ const mlMock = {
     method: 'weighted_4w',
     methodLabel: 'Trung bình có trọng số 4 tuần gần nhất',
     seriesCount: 1,
-    totals: { forecastTotal: 12.5, last7Total: 11 },
-    backtest: { scores: { weighted_4w: { weeklyWape: 0.38, totalError: 0.2 } } },
+    totals: { forecastTotal: 12.5, last7Total: 11, low: 9, high: 16 },
+    backtest: { scores: { weighted_4w: { weeklyWape: 0.38, totalError: 0.2 } }, stockCoverage: 0.86 },
     series: [{ key: '169', name: 'QUẦN JEAN', forecast: [6, 6.5], forecastTotal: 12.5 }],
   })),
 };
@@ -256,8 +256,8 @@ describe('ModelForge API (e2e)', () => {
     const res = await api().post(path).set({ authorization: `Bearer ${owner.token}` }).send(body);
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('SUCCEEDED');
-    expect(res.body.summary).toMatchObject({ forecastTotal: 12.5, seriesCount: 1, weeklyWape: 0.38, forecastFrom: '2026-12-21' });
-    expect(mlMock.salesForecast).toHaveBeenCalledWith(expect.stringContaining('s3://modelforge-test/'), 'csv', { level: 'model', horizon: 7, excludeZeroPrice: true, subtractReturns: false });
+    expect(res.body.summary).toMatchObject({ forecastTotal: 12.5, seriesCount: 1, weeklyWape: 0.38, forecastFrom: '2026-12-21', forecastLow: 9, forecastHigh: 16, stockCoverage: 0.86 });
+    expect(mlMock.salesForecast).toHaveBeenCalledWith(expect.stringContaining('s3://modelforge-test/'), 'csv', { level: 'model', horizon: 7, excludeZeroPrice: true, subtractReturns: false, maxUnitsPerOrder: 50 });
 
     const list = await api().get(path).set({ authorization: `Bearer ${viewer.token}` });
     expect(list.status).toBe(200);

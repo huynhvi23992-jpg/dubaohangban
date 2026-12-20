@@ -230,3 +230,4 @@ class SalesForecastRequest(BaseModel):
     horizon: int = Field(7, ge=1, le=28)
     excludeZeroPrice: bool = True
     subtractReturns: bool = False
+    maxUnitsPerOrder: int = Field(50, ge=1, le=100_000)

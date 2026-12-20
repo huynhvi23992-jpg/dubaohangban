@@ -127,5 +127,6 @@ export const CreateSalesForecastSchema = z.object({
   horizon: z.coerce.number().int().min(1, 'Tối thiểu 1 ngày').max(28, 'Tối đa 28 ngày').default(7),
   excludeZeroPrice: z.boolean().default(true),
   subtractReturns: z.boolean().default(false),
+  maxUnitsPerOrder: z.coerce.number().int().min(1, 'Tối thiểu 1').max(100_000).default(50),
 });
 export type CreateSalesForecast = z.infer<typeof CreateSalesForecastSchema>;

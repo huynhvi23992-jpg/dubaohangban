@@ -85,7 +85,7 @@ export class MlClient {
     return this.request<{ uri: string; sha256: string; rowCount: number; columnCount: number }>('POST', '/v1/extract/sql', { connectionString, query, outputUri }, 600_000);
   }
 
-  salesForecast(datasetUri: string, format: string, opts: { level: string; horizon: number; excludeZeroPrice: boolean; subtractReturns: boolean }) {
+  salesForecast(datasetUri: string, format: string, opts: { level: string; horizon: number; excludeZeroPrice: boolean; subtractReturns: boolean; maxUnitsPerOrder: number }) {
     return this.request<Record<string, unknown>>('POST', '/v1/forecast/sales', { dataset: { uri: datasetUri, format }, ...opts }, 180_000);
   }
 

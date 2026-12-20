@@ -264,12 +264,17 @@ export interface ForecastSummary {
   method: string;
   methodLabel: string;
   weeklyWape?: number;
+  totalError?: number;
+  forecastLow?: number;
+  forecastHigh?: number;
+  stockCoverage?: number | null;
 }
 export interface ForecastParams {
   level: 'model' | 'sku';
   horizon: number;
   excludeZeroPrice: boolean;
   subtractReturns: boolean;
+  maxUnitsPerOrder?: number;
 }
 export interface ForecastSeries {
   key: string;
@@ -277,17 +282,23 @@ export interface ForecastSeries {
   history: number[];
   forecast: number[];
   forecastTotal: number;
+  low: number;
+  high: number;
+  stock80: number;
+  group?: string;
+  share?: number;
   last7Total: number;
   prev7Total: number;
   totalUnits: number;
   activeDays: number;
   lowData: boolean;
+  dormant?: boolean;
 }
 export interface ForecastScore {
   weeklyWape: number;
-  wape: number;
   totalError: number;
-  mae: number;
+  bias: number;
+  partial?: boolean;
 }
 export interface ForecastResult {
   horizon: number;
@@ -299,8 +310,17 @@ export interface ForecastResult {
   forecastDates: string[];
   method: string;
   methodLabel: string;
-  backtest: { days: number; windows: number; from: string; to: string; scores: Record<string, ForecastScore>; labels: Record<string, string> };
-  totals: { history: number[]; forecast: number[]; forecastTotal: number; last7Total: number; prev7Total: number };
+  backtest: {
+    days: number;
+    windows: number;
+    from: string;
+    to: string;
+    scores: Record<string, ForecastScore>;
+    labels: Record<string, string>;
+    stockCoverage?: number | null;
+    modelLevelScores?: Record<string, ForecastScore>;
+  };
+  totals: { history: number[]; forecast: number[]; forecastTotal: number; low?: number; high?: number; last7Total: number; prev7Total: number };
   seriesCount: number;
   series: ForecastSeries[];
   prep: {
@@ -313,6 +333,8 @@ export interface ForecastResult {
     usedLines: number;
     usedUnits: number;
     excludedTopItems: { name: string; units: number }[];
+    bulkOrders?: { orderId: string; date: string; units: number }[];
+    bulkUnits?: number;
   };
 }
 export interface SalesForecastItem {

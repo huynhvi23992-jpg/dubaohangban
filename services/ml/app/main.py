@@ -141,7 +141,7 @@ async def profile(req: ProfileRequest) -> dict[str, Any]:
 async def forecast_sales(req: SalesForecastRequest) -> dict[str, Any]:
     def work():
         data = storage.read_bytes(req.dataset.uri)
-        return sales_forecast.run(data, req.dataset.format, level=req.level, horizon=req.horizon, exclude_zero_price=req.excludeZeroPrice, subtract_returns=req.subtractReturns)
+        return sales_forecast.run(data, req.dataset.format, level=req.level, horizon=req.horizon, exclude_zero_price=req.excludeZeroPrice, subtract_returns=req.subtractReturns, max_units_per_order=req.maxUnitsPerOrder)
 
     return await run_in_threadpool(work)
 

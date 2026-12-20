@@ -18,8 +18,9 @@ interface ForecastResult {
   method: string;
   methodLabel: string;
   seriesCount: number;
-  totals: { forecastTotal: number; last7Total: number };
-  backtest: { scores: Record<string, { weeklyWape: number; totalError: number }> };
+  totals: { forecastTotal: number; last7Total: number; low?: number; high?: number };
+  series?: { key: string; name: string; stock80?: number }[];
+  backtest: { scores: Record<string, { weeklyWape: number; totalError: number }>; stockCoverage?: number | null };
 }
 
 const LIST_SELECT = { id: true, name: true, status: true, params: true, summary: true, error: true, createdAt: true, datasetVersionId: true } as const;
@@ -46,7 +47,7 @@ export class ForecastsService {
 
   async create(workspaceId: string, actorId: string, input: CreateSalesForecast) {
     const v = await this.datasets.version(workspaceId, input.datasetVersionId);
-    const params = { level: input.level, horizon: input.horizon, excludeZeroPrice: input.excludeZeroPrice, subtractReturns: input.subtractReturns };
+    const params = { level: input.level, horizon: input.horizon, excludeZeroPrice: input.excludeZeroPrice, subtractReturns: input.subtractReturns, maxUnitsPerOrder: input.maxUnitsPerOrder };
     const rec = await this.prisma.salesForecast.create({ data: { workspaceId, datasetVersionId: v.id, name: input.name, params, createdById: actorId } });
     try {
       const result = await this.ml.salesForecast(this.storage.uri(v.storageKey), v.format, params);
@@ -63,6 +64,10 @@ export class ForecastsService {
         method: r.method,
         methodLabel: r.methodLabel,
         weeklyWape: score?.weeklyWape,
+        totalError: score?.totalError,
+        forecastLow: r.totals?.low,
+        forecastHigh: r.totals?.high,
+        stockCoverage: r.backtest?.stockCoverage ?? null,
       };
       const done = await this.prisma.salesForecast.update({ where: { id: rec.id }, data: { status: 'SUCCEEDED', result: result as Prisma.InputJsonValue, summary } });
       await this.audit.record({ workspaceId, actorId, action: 'forecast.created', resourceType: 'sales_forecast', resourceId: rec.id, metadata: { datasetVersionId: v.id, ...params, seriesCount: r.seriesCount } });

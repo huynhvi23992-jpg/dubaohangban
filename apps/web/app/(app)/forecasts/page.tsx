@@ -56,7 +56,10 @@ export default function ForecastsPage() {
                     {f.datasetVersion.dataset.name} <span className="text-subtle">v{f.datasetVersion.version}</span>
                   </Td>
                   <Td className="whitespace-nowrap">{s ? `${dayFmt(s.forecastFrom)} – ${dayFmt(s.forecastTo)}` : '—'}</Td>
-                  <Td className="tabular-nums">{s ? `${fmtNumber(s.forecastTotal, 0)} sản phẩm` : '—'}</Td>
+                  <Td className="tabular-nums">
+                    {s ? `${fmtNumber(s.forecastTotal, 0)} sản phẩm` : '—'}
+                    {s?.forecastLow != null && s.forecastHigh != null && <p className="text-xs text-subtle">khoảng {fmtNumber(s.forecastLow, 0)}–{fmtNumber(s.forecastHigh, 0)}</p>}
+                  </Td>
                   <Td className="tabular-nums">{change == null ? '—' : `${change >= 0 ? '+' : ''}${fmtPct(change, 0)}`}</Td>
                   <Td>
                     <StatusBadge status={f.status} />
@@ -99,6 +102,7 @@ function CreateForecast({ onCreated }: { onCreated: () => void }) {
       horizon: fd.get('horizon'),
       excludeZeroPrice: fd.get('excludeZeroPrice') === 'on',
       subtractReturns: fd.get('subtractReturns') === 'on',
+      maxUnitsPerOrder: fd.get('maxUnitsPerOrder'),
     });
     setErrors(errors);
     setFormError(null);
@@ -156,6 +160,9 @@ function CreateForecast({ onCreated }: { onCreated: () => void }) {
         </Field>
         <Field label="Số ngày dự báo" error={errors.horizon} hint="Từ 1 đến 28 ngày, tính từ ngày sau ngày cuối cùng có trong file.">
           {(p) => <Input {...p} name="horizon" type="number" min={1} max={28} defaultValue={7} required />}
+        </Field>
+        <Field label="Bỏ đơn sỉ / bất thường từ" error={errors.maxUnitsPerOrder} hint="Đơn có tổng số sản phẩm lớn hơn mức này (ví dụ đơn sỉ 2.000 cái) bị loại để không làm lệch dự báo bán lẻ.">
+          {(p) => <Input {...p} name="maxUnitsPerOrder" type="number" min={1} max={100000} defaultValue={50} required />}
         </Field>
         <fieldset className="space-y-2 md:col-span-2">
           <legend className="text-sm font-medium">Lọc dữ liệu</legend>

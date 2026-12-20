@@ -39,7 +39,6 @@ ORDER_COLUMNS: dict[str, tuple[str, ...]] = {
     "return_sku": ("Mã hàng trả",),
 }
 REQUIRED = ("date", "sku", "quantity")
-LAGS = (1, 2, 3, 7, 14)
 CANCELLED = ("huy", "cancel")
 MAX_SERIES = 2000
 MIN_HISTORY_DAYS = 21
@@ -180,6 +179,8 @@ class PrepStats:
     usedLines: int = 0
     usedUnits: float = 0
     excludedTopItems: list[dict[str, Any]] = field(default_factory=list)
+    bulkOrders: list[dict[str, Any]] = field(default_factory=list)
+    bulkUnits: float = 0
 
 
 def series_key(sku: str, level: str) -> str:
@@ -196,7 +197,16 @@ def series_name(name: Any, level: str) -> str:
     return name
 
 
-def prepare_lines(lines: pd.DataFrame, level: Literal["model", "sku"] = "model", exclude_zero_price: bool = True, subtract_returns: bool = False) -> tuple[pd.DataFrame, PrepStats]:
+def prepare_lines(
+    lines: pd.DataFrame,
+    level: Literal["model", "sku"] = "model",
+    exclude_zero_price: bool = True,
+    subtract_returns: bool = False,
+    max_units_per_order: Optional[float] = 50,
+) -> tuple[pd.DataFrame, PrepStats]:
+    """``max_units_per_order``: orders with more sold units than this are bulk /
+    wholesale outliers (e.g. one 2,000-unit order) and are left out, because a
+    single such order would dominate weeks of normal retail demand."""
     df = lines.copy()
     st = PrepStats(lines=len(df))
     if "order_id" in df:
@@ -236,6 +246,15 @@ def prepare_lines(lines: pd.DataFrame, level: Literal["model", "sku"] = "model",
     bad = df["date"].isna() | df["quantity"].isna() | (df["quantity"] <= 0)
     st.invalidLines = int(bad.sum())
     df = df[~bad]
+    if max_units_per_order:
+        group = df["order_id"] if "order_id" in df else pd.Series(df.index.astype(str), index=df.index)
+        per_order = df.groupby(group)["quantity"].transform("sum")
+        bulk = per_order > max_units_per_order
+        if bulk.any():
+            agg = df[bulk].groupby(group[bulk]).agg(units=("quantity", "sum"), date=("date", "first")).sort_values("units", ascending=False)
+            st.bulkUnits = float(agg["units"].sum())
+            st.bulkOrders = [{"orderId": str(k), "date": v["date"].date().isoformat(), "units": float(v["units"])} for k, v in agg.head(20).iterrows()]
+            df = df[~bulk]
 
     out = pd.DataFrame(
         {
@@ -278,192 +297,235 @@ def daily_matrix(prepared: pd.DataFrame) -> tuple[np.ndarray, pd.DatetimeIndex, 
     return mat, days, keys, {k: names.get(k, k) for k in keys}
 
 
-def _features(hist: np.ndarray, t: int, dows: np.ndarray, series_mean: np.ndarray, start: np.ndarray) -> np.ndarray:
-    """Feature rows for predicting column ``t`` of ``hist`` for every series."""
-    n = hist.shape[0]
-    cols = []
-    for lag in LAGS:
-        cols.append(hist[:, t - lag] if t - lag >= 0 else np.full(n, np.nan))
-    for w in (7, 14, 28):
-        lo = max(0, t - w)
-        win = hist[:, lo:t]
-        with np.errstate(all="ignore"):
-            cols.append(np.nanmean(win, axis=1) if win.shape[1] else np.full(n, np.nan))
-    cols.append(np.full(n, float(dows[t])))
-    cols.append(series_mean)
-    cols.append((t - start).astype(float))
-    return np.column_stack(cols)
-
-
-def _series_stats(hist: np.ndarray, upto: int) -> tuple[np.ndarray, np.ndarray]:
-    part = hist[:, :upto]
-    started = ~np.isnan(part)
-    start = np.where(started.any(axis=1), started.argmax(axis=1), upto)
-    with np.errstate(all="ignore"):
-        mean = np.nanmean(part, axis=1)
-    return np.nan_to_num(mean, nan=0.0), start
-
-
-def _fit(hist: np.ndarray, upto: int, dows: np.ndarray, seed: int = 0):
-    from sklearn.ensemble import HistGradientBoostingRegressor
-
-    mean, start = _series_stats(hist, upto)
-    X, y = [], []
-    for t in range(1, upto):
-        active = ~np.isnan(hist[:, t])
-        if not active.any():
-            continue
-        X.append(_features(hist, t, dows, mean, start)[active])
-        y.append(hist[active, t])
-    if not X:
-        raise ValueError("Chưa đủ dữ liệu để huấn luyện")
-    model = HistGradientBoostingRegressor(loss="poisson", learning_rate=0.05, max_iter=300, max_leaf_nodes=15, min_samples_leaf=20, l2_regularization=1.0, random_state=seed)
-    model.fit(np.vstack(X), np.concatenate(y))
-    return model, mean, start
-
-
-def _predict_recursive(model, hist: np.ndarray, upto: int, horizon: int, dows: np.ndarray, mean: np.ndarray, start: np.ndarray) -> np.ndarray:
-    work = np.concatenate([hist[:, :upto], np.full((hist.shape[0], horizon), np.nan)], axis=1)
-    active = start < upto
-    for h in range(horizon):
-        t = upto + h
-        pred = np.clip(model.predict(_features(work, t, dows, mean, start)), 0, None)
-        work[:, t] = np.where(active, pred, np.nan)
-    return np.nan_to_num(work[:, upto:], nan=0.0)
-
-
 def _weekday_shape(hist: np.ndarray, upto: int, dows: np.ndarray, horizon: int) -> np.ndarray:
-    """Shop-wide weekday profile (mean 1.0) for the forecast days, so flat
-    baselines still follow the usual busy/quiet days without changing totals."""
-    daily = np.nansum(hist[:, :upto], axis=0)
-    wd = dows[:upto]
+    """Shop-wide weekday profile for the forecast days (sums to ``horizon``), so a
+    weekly level is spread over busy and quiet days without changing totals."""
+    lo = max(0, upto - 56)
+    daily = np.nansum(hist[:, lo:upto], axis=0)
+    wd = dows[lo:upto]
     prof = np.array([daily[wd == d].mean() if (wd == d).any() else np.nan for d in range(7)])
     if np.isnan(prof).any() or prof.mean() <= 0:
         return np.ones(horizon)
-    prof = prof / prof.mean()
-    shape = prof[dows[upto : upto + horizon]]
+    shape = (prof / prof.mean())[dows[upto : upto + horizon]]
     return shape * (horizon / shape.sum()) if shape.sum() > 0 else np.ones(horizon)
 
 
-def _flat(daily_rate: np.ndarray, shape: np.ndarray) -> np.ndarray:
-    return np.nan_to_num(daily_rate, nan=0.0)[:, None] * shape[None, :]
+N_LAGS = 12  # weekly lags used by the learned methods
+MIN_LEARN_ORIGINS = 8
 
 
-def _baseline_mean(hist: np.ndarray, upto: int, horizon: int, shape: np.ndarray, window: int = 7) -> np.ndarray:
-    with np.errstate(all="ignore"):
-        m = np.nanmean(hist[:, max(0, upto - window) : upto], axis=1)
-    return _flat(m, shape)
+def _weekly_lags(h: np.ndarray, end: int, k: int = N_LAGS) -> np.ndarray:
+    """``k`` x series matrix: units sold in the week ending at ``end`` (lag 1), the week before, ..."""
+    return np.array([h[:, max(0, end - 7 * i) : max(0, end - 7 * (i - 1))].sum(axis=1) for i in range(1, k + 1)])
 
 
-def _baseline_weighted(hist: np.ndarray, upto: int, horizon: int, shape: np.ndarray) -> np.ndarray:
-    """Weighted weekly level: 60% last week, 30% the week before, 10% the
-    4-week average. Robust to one-off spikes while still following trends."""
-    h = np.nan_to_num(hist[:, :upto], nan=0.0)
-    w1 = h[:, max(0, upto - 7) :].sum(axis=1)
-    w2 = h[:, max(0, upto - 14) : max(0, upto - 7)].sum(axis=1)
-    w4 = h[:, max(0, upto - 28) :].sum(axis=1) / 4
-    return _flat((0.6 * w1 + 0.3 * w2 + 0.1 * w4) / 7, shape)
+def _w4(lags: np.ndarray) -> np.ndarray:
+    return 0.6 * lags[0] + 0.3 * lags[1] + 0.1 * lags[:4].mean(axis=0)
 
 
-def _baseline_seasonal(hist: np.ndarray, upto: int, horizon: int) -> np.ndarray:
-    out = np.zeros((hist.shape[0], horizon))
-    for h in range(horizon):
-        src = upto - 7 + (h % 7)
-        out[:, h] = np.nan_to_num(hist[:, src], nan=0.0) if src >= 0 else 0.0
-    return out
+def _learned_weights(h: np.ndarray, upto: int, horizon: int) -> Optional[np.ndarray]:
+    """Non-negative weights over the last 12 weeks, fitted on every past week
+    (all products together) to predict the following ``horizon`` days."""
+    from scipy.optimize import nnls
+
+    origins = list(range(7 * 4, upto - horizon + 1, 7))
+    if len(origins) < MIN_LEARN_ORIGINS:
+        return None
+    A = np.vstack([_weekly_lags(h, e).T for e in origins])
+    b = np.concatenate([h[:, e : e + horizon].sum(axis=1) * 7 / horizon for e in origins])
+    w, _ = nnls(A, b)
+    return w
 
 
-def _score(actual: np.ndarray, pred: np.ndarray) -> dict[str, float]:
-    """Errors for one backtest window. ``weeklyWape`` compares each product's
-    window total (what matters for restocking); ``wape`` compares day by day."""
-    a = np.nan_to_num(actual, nan=0.0)
-    total = float(np.abs(a).sum())
-    return {
-        "actual": total,
-        "dailyErr": float(np.abs(a - pred).sum()),
-        "weeklyErr": float(np.abs(a.sum(axis=1) - pred.sum(axis=1)).sum()),
-        "totalErr": abs(float(pred.sum()) - total),
-        "cells": float(a.size),
-    }
+def _gbm_features(h: np.ndarray, started: np.ndarray, end: int, month: int) -> np.ndarray:
+    lags = _weekly_lags(h, end, 8)
+    m4, m8 = lags[:4].mean(axis=0), lags.mean(axis=0)
+    shop1, shop2 = lags[0].sum(), lags[1].sum()
+    age = (end - np.where(started[:, :end].any(axis=1), started[:, :end].argmax(axis=1), end)) / 7.0
+    n = h.shape[0]
+    return np.column_stack([*lags, m4, m8, lags[0] / (m4 + 1), age, np.full(n, shop1), np.full(n, shop1 / (shop2 + 1)), np.full(n, month)])
 
 
-def _summarize(parts: list[dict[str, float]]) -> dict[str, float]:
-    tot = sum(p["actual"] for p in parts)
-    cells = sum(p["cells"] for p in parts) or 1.0
-    ratio = (lambda k: round(sum(p[k] for p in parts) / tot, 4) if tot else 0.0)
-    return {"weeklyWape": ratio("weeklyErr"), "wape": ratio("dailyErr"), "totalError": ratio("totalErr"), "mae": round(sum(p["dailyErr"] for p in parts) / cells, 4)}
+def _gbm_weekly(h: np.ndarray, started: np.ndarray, days: pd.DatetimeIndex, upto: int, horizon: int, step: int) -> Optional[np.ndarray]:
+    """Direct model: one gradient-boosting regressor for all products predicting
+    the next-``horizon``-day total from weekly lags, trend and product age."""
+    from sklearn.ensemble import HistGradientBoostingRegressor
+
+    origins = list(range(56, upto - horizon + 1, step))
+    if len(origins) < MIN_LEARN_ORIGINS * 7 // step:
+        return None
+    X, y = [], []
+    for e in origins:
+        act = started[:, :e].any(axis=1)
+        X.append(_gbm_features(h, started, e, days[e].month)[act])
+        y.append(h[act, e : e + horizon].sum(axis=1) * 7 / horizon)
+    model = HistGradientBoostingRegressor(loss="poisson", learning_rate=0.05, max_iter=200, max_leaf_nodes=15, min_samples_leaf=40, l2_regularization=1.0, random_state=0)
+    model.fit(np.vstack(X), np.concatenate(y))
+    month = (days[upto - 1] + pd.Timedelta(days=1)).month
+    pred = np.clip(model.predict(_gbm_features(h, started, upto, month)), 0, None)
+    return np.where(started[:, :upto].any(axis=1), pred, 0.0)
 
 
 METHOD_LABELS = {
-    "gbm_global": "Gradient Boosting chung cho mọi sản phẩm (Poisson)",
-    "blend": "Kết hợp Gradient Boosting và trung bình 7 ngày",
-    "mean_7d": "Trung bình 7 ngày gần nhất",
-    "weighted_4w": "Trung bình có trọng số 4 tuần gần nhất",
-    "seasonal_7d": "Lặp lại tuần trước (cùng thứ)",
+    "last_week": "Bằng tuần gần nhất",
+    "avg_2w": "Trung bình 2 tuần gần nhất",
+    "weighted_4w": "Trung bình có trọng số 4 tuần (60% / 30% / 10%)",
+    "learned_12w": "Trọng số 12 tuần học từ lịch sử bán",
+    "blend": "Kết hợp trọng số 4 tuần và trọng số học từ lịch sử",
+    "gbm_weekly": "Gradient Boosting chung cho mọi sản phẩm (Poisson)",
 }
+SIMPLICITY = {k: i for i, k in enumerate(METHOD_LABELS)}
 
 
-def _candidates(mat: np.ndarray, cut: int, horizon: int, dows: np.ndarray) -> dict[str, np.ndarray]:
-    shape = _weekday_shape(mat, cut, dows, horizon)
-    model, mean, start = _fit(mat, cut, dows)
-    gbm = _predict_recursive(model, mat, cut, horizon, dows, mean, start)
-    avg = _baseline_mean(mat, cut, horizon, shape)
+def _weekly_levels(h: np.ndarray, started: np.ndarray, days: pd.DatetimeIndex, upto: int, horizon: int, gbm_step: int) -> dict[str, np.ndarray]:
+    """Expected units per 7 days for every series, from data before ``upto``."""
+    lags = _weekly_lags(h, upto)
+    out = {"last_week": lags[0], "avg_2w": lags[:2].mean(axis=0), "weighted_4w": _w4(lags)}
+    w = _learned_weights(h, upto, horizon)
+    if w is not None:
+        out["learned_12w"] = w @ lags
+        out["blend"] = (out["weighted_4w"] + out["learned_12w"]) / 2
+    g = _gbm_weekly(h, started, days, upto, horizon, gbm_step)
+    if g is not None:
+        out["gbm_weekly"] = g
+    return {k: np.clip(v, 0, None) for k, v in out.items()}
+
+
+def _summarize(parts: list[tuple[np.ndarray, np.ndarray]]) -> dict[str, float]:
+    actual = np.concatenate([a for a, _ in parts])
+    pred = np.concatenate([p for _, p in parts])
+    tot = float(actual.sum())
+    shop_err = sum(abs(float(a.sum()) - float(p.sum())) for a, p in parts)
+    if not tot:
+        return {"weeklyWape": 0.0, "totalError": 0.0, "bias": 0.0}
     return {
-        "gbm_global": gbm,
-        "blend": (gbm + avg) / 2,
-        "mean_7d": avg,
-        "weighted_4w": _baseline_weighted(mat, cut, horizon, shape),
-        "seasonal_7d": _baseline_seasonal(mat, cut, horizon),
+        "weeklyWape": round(float(np.abs(actual - pred).sum()) / tot, 4),
+        "totalError": round(shop_err / tot, 4),
+        "bias": round((float(pred.sum()) - tot) / tot, 4),
     }
 
 
-def forecast_sales(prepared: pd.DataFrame, horizon: int = 7, history_days: int = 28, backtest_windows: int = 3) -> dict[str, Any]:
+BUCKETS = (2, 5, 15, np.inf)  # below 2 units the Poisson spread is used
+
+
+def _interval_table(parts: list[tuple[np.ndarray, np.ndarray]]) -> list[dict[str, float]]:
+    """Empirical spread of actual sales around the forecast, from the backtest,
+    by forecast size: quantiles of actual / forecast (10%, 80%, 90%)."""
+    actual = np.concatenate([a for a, _ in parts])
+    pred = np.concatenate([p for _, p in parts])
+    table = []
+    for lo, hi in zip(BUCKETS[:-1], BUCKETS[1:]):
+        m = (pred >= lo) & (pred < hi)
+        if m.sum() >= 20:
+            r = actual[m] / np.maximum(pred[m], 0.5)
+            q10, q80, q90 = np.quantile(r, [0.1, 0.8, 0.9])
+            cover = float(np.mean((actual[m] >= q10 * pred[m]) & (actual[m] <= q90 * pred[m])))
+            table.append({"min": float(lo), "max": float(hi), "q10": round(float(q10), 3), "q80": round(float(q80), 3), "q90": round(float(q90), 3), "n": int(m.sum()), "coverage": round(cover, 3)})
+    return table
+
+
+def _apply_interval(pred: np.ndarray, table: list[dict[str, float]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """10%-90% range and the 80% quantile ("enough stock 8 times out of 10")."""
+    from scipy.stats import poisson
+
+    lo, hi = poisson.ppf(0.1, pred).astype(float), poisson.ppf(0.9, pred).astype(float)
+    p80 = poisson.ppf(0.8, pred).astype(float)
+    for i, v in enumerate(pred):
+        row = next((t for t in table if t["min"] <= v < t["max"]), None)
+        if row is None and table and v >= BUCKETS[0]:
+            row = table[-1] if v >= table[-1]["min"] else table[0]
+        if row is not None:
+            lo[i], p80[i], hi[i] = row["q10"] * v, row["q80"] * v, row["q90"] * v
+    p80 = np.maximum(p80, pred)  # never suggest less than the forecast itself
+    return np.nan_to_num(lo), np.nan_to_num(p80), np.nan_to_num(hi)
+
+
+def _stock_coverage(parts: list[tuple[np.ndarray, np.ndarray]], table: list[dict[str, float]]) -> Optional[float]:
+    """Share of product-weeks (with a non-zero forecast) in the backtest where the
+    suggested stock would have covered actual sales."""
+    if not parts:
+        return None
+    a = np.concatenate([x for x, _ in parts])
+    p = np.concatenate([y for _, y in parts])
+    m = p > 0
+    if not m.any():
+        return None
+    _, p80, _ = _apply_interval(p[m], table)
+    return round(float(np.mean(a[m] <= np.ceil(p80 - 1e-9))), 3)
+
+
+def forecast_sales(prepared: pd.DataFrame, horizon: int = 7, history_days: int = 28, max_windows: int = 16) -> dict[str, Any]:
     if not 1 <= horizon <= 28:
         raise ValueError("horizon must be between 1 and 28")
     mat, days, keys, names = daily_matrix(prepared)
     n_days = mat.shape[1]
     if n_days < MIN_HISTORY_DAYS:
         raise ValueError(f"Cần ít nhất {MIN_HISTORY_DAYS} ngày dữ liệu (hiện có {n_days} ngày)")
+    h = np.nan_to_num(mat, nan=0.0)
+    started = ~np.isnan(mat)
     future_days = pd.date_range(days[-1] + pd.Timedelta(days=1), periods=horizon, freq="D")
     dows = days.append(future_days).dayofweek.to_numpy()
+    gbm_step = 1 if len(keys) <= 150 else (3 if len(keys) <= 600 else 7)
 
-    # Rolling-origin backtest: forecast each of the last few weeks from the data
-    # available before it, then keep the method with the lowest per-product
-    # weekly error (ties favour the simpler method).
-    bt = min(horizon, 7)
-    cuts = [n_days - bt * (w + 1) for w in range(backtest_windows)]
-    cuts = [c for c in cuts if c >= MIN_HISTORY_DAYS - 7] or [n_days - bt]
-    parts: dict[str, list[dict[str, float]]] = {}
+    # Rolling-origin backtest: for each of the most recent weeks, forecast the
+    # next `bt` days using only earlier data, and compare with what was sold.
+    bt = min(horizon, max(1, n_days - 14))
+    cuts = [c for c in range(n_days - bt, 13, -7)][:max_windows]
+    cuts.reverse()
+    per_method: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+    seen: list[set[str]] = []
+    levels_by_cut: dict[int, dict[str, np.ndarray]] = {}
     for cut in cuts:
-        actual = mat[:, cut : cut + bt]
-        for name, pred in _candidates(mat, cut, bt, dows).items():
-            parts.setdefault(name, []).append(_score(actual, pred))
-    scores = {name: _summarize(p) for name, p in parts.items()}
-    simplicity = {"mean_7d": 0, "seasonal_7d": 1, "weighted_4w": 2, "blend": 3, "gbm_global": 4}
-    best = min(scores, key=lambda k: (scores[k]["weeklyWape"], simplicity[k]))
+        levels = _weekly_levels(h, started, days, cut, bt, gbm_step)
+        levels_by_cut[cut] = levels
+        actual = h[:, cut : cut + bt].sum(axis=1)
+        active = started[:, :cut].any(axis=1)
+        seen.append(set(levels))
+        for name, lvl in levels.items():
+            per_method.setdefault(name, []).append((actual[active], (lvl * bt / 7)[active]))
+    # Compare methods only on windows where every method could run.
+    common = set.intersection(*seen) if seen else {"weighted_4w"}
+    windows = sum(1 for s in seen if common <= s)
+    scores = {}
+    for name in common:
+        parts = per_method[name][-windows:]
+        scores[name] = _summarize(parts)
+    best = min(scores, key=lambda k: (scores[k]["weeklyWape"], SIMPLICITY[k]))
+    for name in set(per_method) - common:  # report partially evaluated methods too
+        scores[name] = {**_summarize(per_method[name]), "partial": True}
+    interval = _interval_table(per_method[best][-windows:])
+    shop_ratio = np.array([a.sum() / p.sum() for a, p in per_method[best][-windows:] if p.sum() > 0])
+    shop_q = np.quantile(shop_ratio, [0.1, 0.9]) if len(shop_ratio) >= 5 else np.array([0.7, 1.3])
 
-    fc = _candidates(mat, n_days, horizon, dows)[best]
+    levels = _weekly_levels(h, started, days, n_days, horizon, gbm_step)
+    level = levels[best]
+    shape = _weekday_shape(mat, n_days, dows, horizon)
+    fc = (level / 7)[:, None] * shape[None, :]
+    totals_fc = fc.sum(axis=1)
+    lo, p80, hi = _apply_interval(totals_fc, interval)
 
-    hist = np.nan_to_num(mat, nan=0.0)
     h0 = max(0, n_days - history_days)
-    last7 = hist[:, max(0, n_days - 7) :].sum(axis=1)
-    prev7 = hist[:, max(0, n_days - 14) : max(0, n_days - 7)].sum(axis=1)
-    active_days = (~np.isnan(mat)).sum(axis=1)
+    last7 = h[:, max(0, n_days - 7) :].sum(axis=1)
+    prev7 = h[:, max(0, n_days - 14) : max(0, n_days - 7)].sum(axis=1)
+    active_days = started.sum(axis=1)
     series = []
     for i, k in enumerate(keys):
-        total = float(fc[i].sum())
         series.append(
             {
                 "key": k,
                 "name": names.get(k, k),
-                "history": [round(float(v), 2) for v in hist[i, h0:]],
+                "history": [round(float(v), 2) for v in h[i, h0:]],
                 "forecast": [round(float(v), 2) for v in fc[i]],
-                "forecastTotal": round(total, 1),
+                "forecastTotal": round(float(totals_fc[i]), 1),
+                "low": round(float(lo[i]), 1),
+                "high": round(float(hi[i]), 1),
+                "stock80": int(np.ceil(p80[i] - 1e-9)) if totals_fc[i] > 0 else 0,
                 "last7Total": float(last7[i]),
                 "prev7Total": float(prev7[i]),
-                "totalUnits": float(hist[i].sum()),
+                "totalUnits": float(h[i].sum()),
                 "activeDays": int(active_days[i]),
-                "lowData": bool(active_days[i] < 14 or hist[i].sum() < 10),
+                "lowData": bool(active_days[i] < 28 or h[i].sum() < 10),
+                "dormant": bool(h[i, max(0, n_days - 56) :].sum() == 0),
             }
         )
     series.sort(key=lambda s: (-s["forecastTotal"], -s["totalUnits"], s["key"]))
@@ -476,24 +538,142 @@ def forecast_sales(prepared: pd.DataFrame, horizon: int = 7, history_days: int =
         "forecastDates": [d.date().isoformat() for d in future_days],
         "method": best,
         "methodLabel": METHOD_LABELS[best],
-        "backtest": {"days": bt, "windows": len(cuts), "from": days[min(cuts)].date().isoformat(), "to": days[-1].date().isoformat(), "scores": scores, "labels": METHOD_LABELS},
+        "backtest": {
+            "days": bt,
+            "windows": windows,
+            "from": days[cuts[-windows]].date().isoformat() if windows else days[0].date().isoformat(),
+            "to": days[min(n_days - 1, cuts[-1] + bt - 1)].date().isoformat() if cuts else days[-1].date().isoformat(),
+            "scores": scores,
+            "labels": METHOD_LABELS,
+            "interval": interval,
+            "stockCoverage": _stock_coverage(per_method[best][-windows:], interval),
+        },
         "totals": {
-            "history": [round(float(v), 2) for v in hist[:, h0:].sum(axis=0)],
+            "history": [round(float(v), 2) for v in h[:, h0:].sum(axis=0)],
             "forecast": [round(float(v), 2) for v in fc.sum(axis=0)],
             "forecastTotal": round(float(fc.sum()), 1),
+            "low": round(float(fc.sum()) * float(shop_q[0]), 1),
+            "high": round(float(fc.sum()) * float(shop_q[1]), 1),
             "last7Total": float(last7.sum()),
             "prev7Total": float(prev7.sum()),
         },
         "seriesCount": len(series),
         "series": series,
+        # Internal, removed before the result leaves this module.
+        "_internal": {"keys": keys, "cuts": cuts[-windows:] if windows else [], "bt": bt, "levelsByCut": {c: levels_by_cut[c][best] for c in (cuts[-windows:] if windows else [])}, "fc": fc},
     }
 
 
-def run(data: bytes, fmt: str, level: Literal["model", "sku"] = "model", horizon: int = 7, exclude_zero_price: bool = True, subtract_returns: bool = False) -> dict[str, Any]:
+def _sku_shares(h: np.ndarray, groups: np.ndarray, upto: int, weeks: int = 8, decay: float = 0.85, prior: float = 0.1) -> np.ndarray:
+    """Share of each SKU within its product model, from the last ``weeks`` weeks
+    (recent weeks weigh more). SKUs with no sale in that period get no share."""
+    lags = _weekly_lags(h, upto, weeks)
+    w = decay ** np.arange(weeks)
+    recent = (lags * w[:, None]).sum(axis=0)
+    score = np.where(recent > 0, recent + prior, 0.0)
+    totals = np.bincount(groups, weights=score)
+    share = np.divide(score, totals[groups], out=np.zeros_like(score), where=totals[groups] > 0)
+    # A model whose SKUs all sold nothing recently: split evenly over SKUs ever sold.
+    empty = totals[groups] == 0
+    if empty.any():
+        ever = h[:, :upto].sum(axis=1) > 0
+        cnt = np.bincount(groups, weights=ever.astype(float))
+        share = np.where(empty & ever, 1.0 / np.maximum(cnt[groups], 1), share)
+    return share
+
+
+def split_to_skus(model_result: dict[str, Any], prepared_sku: pd.DataFrame, history_days: int = 28) -> dict[str, Any]:
+    """SKU forecast = product-model forecast x the SKU's recent share. SKU
+    totals add up exactly to the model totals, and this avoids the systematic
+    under-forecast that direct per-SKU methods show on sparse colour/size data."""
+    internal = model_result["_internal"]
+    model_keys: list[str] = internal["keys"]
+    midx = {k: i for i, k in enumerate(model_keys)}
+    mat, days, keys, names = daily_matrix(prepared_sku)
+    h = np.nan_to_num(mat, nan=0.0)
+    if days[-1].date().isoformat() != model_result["dataEnd"]:
+        raise ValueError("SKU and model data cover different periods")
+    groups_keys = [series_key(k, "model") for k in keys]
+    keep = np.array([g in midx for g in groups_keys])
+    groups = np.array([midx.get(g, 0) for g in groups_keys])
+    n_days = h.shape[1]
+    horizon = model_result["horizon"]
+
+    # Backtest of the split on the same windows as the model-level selection.
+    bt = internal["bt"]
+    parts = []
+    for cut in internal["cuts"]:
+        lvl = internal["levelsByCut"][cut] * bt / 7
+        pred = lvl[groups] * _sku_shares(h, groups, cut)
+        active = keep & (mat[:, :cut] >= 0).any(axis=1)
+        parts.append((h[active, cut : cut + bt].sum(axis=1), pred[active]))
+    score = _summarize(parts) if parts else None
+
+    share = _sku_shares(h, groups, n_days) * keep
+    fc = internal["fc"][groups] * share[:, None]
+    totals_fc = fc.sum(axis=1)
+    sku_table = _interval_table(parts) if parts else []
+    lo, p80, hi = _apply_interval(totals_fc, sku_table)
+    h0 = max(0, n_days - history_days)
+    last7 = h[:, max(0, n_days - 7) :].sum(axis=1)
+    prev7 = h[:, max(0, n_days - 14) : max(0, n_days - 7)].sum(axis=1)
+    active_days = (~np.isnan(mat)).sum(axis=1)
+    series = []
+    for i, k in enumerate(keys):
+        if not keep[i] or (totals_fc[i] <= 0 and h[i, max(0, n_days - 56) :].sum() == 0):
+            continue  # SKUs not sold for 8 weeks are left out of the table
+        series.append(
+            {
+                "key": k,
+                "name": names.get(k, k),
+                "group": groups_keys[i],
+                "share": round(float(share[i]), 4),
+                "history": [round(float(v), 2) for v in h[i, h0:]],
+                "forecast": [round(float(v), 2) for v in fc[i]],
+                "forecastTotal": round(float(totals_fc[i]), 1),
+                "low": round(float(lo[i]), 1),
+                "high": round(float(hi[i]), 1),
+                "stock80": int(np.ceil(p80[i] - 1e-9)) if totals_fc[i] > 0 else 0,
+                "last7Total": float(last7[i]),
+                "prev7Total": float(prev7[i]),
+                "totalUnits": float(h[i].sum()),
+                "activeDays": int(active_days[i]),
+                "lowData": bool(active_days[i] < 28 or h[i].sum() < 10),
+            }
+        )
+    series.sort(key=lambda s: (-s["forecastTotal"], -s["totalUnits"], s["key"]))
+    out = {k: v for k, v in model_result.items() if k != "_internal"}
+    out["series"] = series
+    out["seriesCount"] = len(series)
+    out["methodLabel"] = f"{model_result['methodLabel']}, chia theo tỷ lệ bán của từng màu/size 8 tuần gần nhất"
+    out["backtest"] = {**model_result["backtest"], "modelLevelScores": model_result["backtest"]["scores"]}
+    out["backtest"]["interval"] = sku_table
+    out["backtest"]["stockCoverage"] = _stock_coverage(parts, sku_table)
+    if score:
+        # Only the chosen method was split to SKUs; it is the score that applies.
+        out["backtest"]["scores"] = {model_result["method"]: score}
+    return out
+
+
+def run(
+    data: bytes,
+    fmt: str,
+    level: Literal["model", "sku"] = "model",
+    horizon: int = 7,
+    exclude_zero_price: bool = True,
+    subtract_returns: bool = False,
+    max_units_per_order: Optional[float] = 50,
+) -> dict[str, Any]:
     lines = read_order_lines(data, fmt)
-    prepared, stats = prepare_lines(lines, level=level, exclude_zero_price=exclude_zero_price, subtract_returns=subtract_returns)
+    opts = dict(exclude_zero_price=exclude_zero_price, subtract_returns=subtract_returns, max_units_per_order=max_units_per_order)
+    prepared, stats = prepare_lines(lines, level="model", **opts)
     result = forecast_sales(prepared, horizon=horizon)
+    if level == "sku":
+        prepared_sku, _ = prepare_lines(lines, level="sku", **opts)
+        result = split_to_skus(result, prepared_sku)
+    else:
+        result.pop("_internal")
     result["level"] = level
-    result["options"] = {"excludeZeroPrice": exclude_zero_price, "subtractReturns": subtract_returns}
+    result["options"] = {"excludeZeroPrice": exclude_zero_price, "subtractReturns": subtract_returns, "maxUnitsPerOrder": max_units_per_order}
     result["prep"] = stats.__dict__
     return result

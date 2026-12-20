@@ -41,10 +41,11 @@ Không ai gán được vai trò cao hơn vai trò của mình. Người không 
 Trang **Dự báo bán hàng** (`/forecasts`) dự báo số lượng bán những ngày tới cho từng sản phẩm, từ file đơn hàng thô:
 
 - **Đầu vào:** file xuất "Danh sách đơn hàng" của Sapo, tải lên nguyên bản, hoặc bất kỳ bảng nào có cột ngày, mã hàng, số lượng (CSV, Excel, JSON, Parquet). Hệ thống tự tìm dòng tiêu đề, bỏ phần bộ lọc phía trên, và chỉ giữ các cột về đơn và sản phẩm. Tên, số điện thoại, địa chỉ khách không được đọc vào kết quả. Bước này cũng áp dụng khi profiling bộ dữ liệu.
-- **Làm sạch:** loại đơn đã huỷ; tuỳ chọn loại dòng giá 0đ (quà tặng, bao bì) và trừ hàng trả lại.
-- **Mức dự báo:** theo mẫu (phần mã trước dấu `-` đầu tiên, ví dụ `169-XANHWASH-L` → `169`) hoặc theo từng mã màu/size.
-- **Mô hình:** cộng số lượng theo ngày cho từng sản phẩm, rồi so 5 cách trên 3 tuần gần nhất (rolling backtest). Các cách gồm Gradient Boosting chung cho mọi sản phẩm (Poisson), kết hợp, trung bình 7 ngày, trung bình có trọng số 4 tuần và lặp lại tuần trước. Hệ thống giữ cách có sai lệch tổng tuần theo từng sản phẩm thấp nhất. Kết quả hiển thị kèm mức sai lệch đó.
-- **Đầu ra:** tổng dự báo, biểu đồ đã bán và dự báo (tổng hoặc từng sản phẩm), bảng theo ngày, tải file `.xlsx`.
+- **Làm sạch:** loại đơn đã huỷ và đơn sỉ / bất thường (mặc định trên 50 sp/đơn, có liệt kê mã đơn). Tuỳ chọn loại dòng giá 0đ (quà tặng, bao bì) và trừ hàng trả lại.
+- **Mô hình:** cộng số lượng theo ngày cho từng mẫu (phần mã trước dấu `-` đầu tiên, ví dụ `169-XANHWASH-L` → `169`). Hệ thống so 6 cách trên tối đa 16 tuần gần nhất (rolling backtest): bằng tuần trước, trung bình 2 tuần, trọng số 4 tuần, trọng số 12 tuần học từ lịch sử (NNLS), kết hợp, và Gradient Boosting chung cho mọi sản phẩm. Hệ thống giữ cách có sai lệch tổng tuần theo từng mẫu thấp nhất.
+- **Theo màu/size:** lấy dự báo của mẫu chia theo tỷ lệ bán 8 tuần gần nhất của từng mã. Tổng các mã luôn khớp tổng mẫu. Cách này tránh việc dự báo trực tiếp từng mã thường đoán thiếu.
+- **Khoảng và số nên chuẩn bị:** khoảng 10%–90% và mức 80% ("đủ hàng 8/10 lần") lấy từ sai số thực tế khi thử lại. Mẫu bán dưới 2 sp/tuần dùng phân phối Poisson. Trang cũng hiển thị tỷ lệ đủ hàng đo được khi thử lại.
+- **Đầu ra:** tổng dự báo kèm khoảng, biểu đồ đã bán và dự báo, bảng theo ngày (ẩn mẫu không bán 8 tuần), tải file `.xlsx`.
 - **Quyền:** xem cần `model:read`, tạo và xoá cần `training:run`. Mọi lần tạo và xoá đều ghi audit.
 
 Code chính: `services/ml/app/sales_forecast.py`, `apps/api/src/forecasts/`, `apps/web/app/(app)/forecasts/`.
@@ -115,7 +116,7 @@ pnpm --filter @modelforge/web dev
 |---|---|
 | `pnpm --filter @modelforge/shared test` | RBAC, ModelSpec, che bí mật, thông báo lỗi, form dự báo (9 test) |
 | `pnpm --filter @modelforge/api test` | 23 unit + 21 e2e API trên Postgres/Redis thật; ML và S3 được mock (44 test) |
-| `cd services/ml && .venv/bin/pytest -q` | Profiling, huấn luyện, sandbox, dự báo bán hàng, API ML (41 test) |
+| `cd services/ml && .venv/bin/pytest -q` | Profiling, huấn luyện, sandbox, dự báo bán hàng, API ML (43 test) |
 | `pnpm --filter @modelforge/web typecheck && pnpm --filter @modelforge/web build` | Kiểu và build Next.js |
 | `E2E_BASE_URL=http://localhost:3000 pnpm --filter @modelforge/web test:e2e` | Playwright chạy trên một stack đang chạy: đăng ký, tải dữ liệu, lập kế hoạch, huấn luyện, so sánh, triển khai, tạo key, gọi `/predict`; dự báo bán hàng từ file kiểu Sapo và tải Excel |
 
