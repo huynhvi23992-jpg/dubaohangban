@@ -50,6 +50,8 @@ jobs:
           pnpm typecheck
           pnpm exec prisma migrate deploy
           pnpm test
+      - name: Forecast web (in-browser) – test & build
+        run: pnpm --filter @modelforge/forecast-web test && pnpm --filter @modelforge/forecast-web build
       - name: Web – typecheck & build
         run: pnpm --filter @modelforge/web typecheck && pnpm --filter @modelforge/web build
       - name: Dependency audit (high+)

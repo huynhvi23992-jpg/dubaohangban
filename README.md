@@ -1,5 +1,8 @@
 # ModelForge
 
+> **Dùng ngay bản web dự báo bán hàng:** https://huynhvi23992-jpg.github.io/dubaohangban/
+> Chọn file "Danh sách đơn hàng" xuất từ Sapo (hoặc CSV) để xem dự báo số lượng bán 7 ngày tới cho từng sản phẩm. File được xử lý ngay trên trình duyệt và không gửi lên máy chủ nào. Mã nguồn trang này nằm ở `apps/forecast-web`.
+
 Nền tảng xây dựng mô hình AI từ mô tả bằng ngôn ngữ tự nhiên. Người dùng mô tả mục tiêu, tải lên hoặc kết nối dữ liệu, chọn nhà cung cấp AI (OpenAI, Anthropic, Gemini, Azure OpenAI, Hugging Face hoặc endpoint tương thích OpenAI). Từ đó ModelForge lập kế hoạch, tiền xử lý, huấn luyện, đánh giá, so sánh, đăng ký phiên bản, triển khai REST/batch và giám sát mô hình.
 
 ## Kiến trúc
@@ -49,6 +52,18 @@ Trang **Dự báo bán hàng** (`/forecasts`) dự báo số lượng bán nhữ
 - **Quyền:** xem cần `model:read`, tạo và xoá cần `training:run`. Mọi lần tạo và xoá đều ghi audit.
 
 Code chính: `services/ml/app/sales_forecast.py`, `apps/api/src/forecasts/`, `apps/web/app/(app)/forecasts/`.
+
+### Bản web chạy trên trình duyệt (`apps/forecast-web`)
+
+Trang tĩnh dùng TypeScript thuần, không cần máy chủ. Trang có bộ đọc `.xlsx` và CSV riêng, chạy cùng thuật toán với dịch vụ ML (trừ Gradient Boosting, vì cách này chưa từng thắng trên dữ liệu thật). Mọi tính toán chạy trong Web Worker. CSP chặn mọi kết nối mạng (`connect-src 'none'`). Test `test/parity.test.ts` chạy cùng dữ liệu mẫu và yêu cầu kết quả khớp với bản Python.
+
+```bash
+pnpm --filter @modelforge/forecast-web dev     # chạy thử tại http://localhost:5173
+pnpm --filter @modelforge/forecast-web test    # so khớp với Python
+pnpm --filter @modelforge/forecast-web build   # ra apps/forecast-web/dist
+```
+
+Mỗi lần push lên `main` có thay đổi trong `apps/forecast-web`, workflow `.github/workflows/pages.yml` sẽ build và đăng lại lên GitHub Pages. Nếu sửa thuật toán ở `services/ml/app/sales_forecast.py`, hãy chạy lại `services/ml/.venv/bin/python apps/forecast-web/test/make_expected.py` từ thư mục `services/ml` để cập nhật dữ liệu so khớp.
 
 ## Chạy bằng Docker Compose
 
@@ -117,6 +132,7 @@ pnpm --filter @modelforge/web dev
 | `pnpm --filter @modelforge/shared test` | RBAC, ModelSpec, che bí mật, thông báo lỗi, form dự báo (9 test) |
 | `pnpm --filter @modelforge/api test` | 23 unit + 21 e2e API trên Postgres/Redis thật; ML và S3 được mock (44 test) |
 | `cd services/ml && .venv/bin/pytest -q` | Profiling, huấn luyện, sandbox, dự báo bán hàng, API ML (43 test) |
+| `pnpm --filter @modelforge/forecast-web test` | Bản web dự báo: khớp Python (mẫu và màu/size, 7 và 14 ngày), không đọc cột khách hàng, CSV (11 test) |
 | `pnpm --filter @modelforge/web typecheck && pnpm --filter @modelforge/web build` | Kiểu và build Next.js |
 | `E2E_BASE_URL=http://localhost:3000 pnpm --filter @modelforge/web test:e2e` | Playwright chạy trên một stack đang chạy: đăng ký, tải dữ liệu, lập kế hoạch, huấn luyện, so sánh, triển khai, tạo key, gọi `/predict`; dự báo bán hàng từ file kiểu Sapo và tải Excel |
 

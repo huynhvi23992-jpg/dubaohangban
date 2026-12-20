@@ -1,0 +1,20 @@
+{
+  "name": "@modelforge/forecast-web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Standalone in-browser sales forecast page (no server; files never leave the browser)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.8"
+  }
+}

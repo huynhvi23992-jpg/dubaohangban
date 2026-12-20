@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Dự báo số lượng bán 7 ngày tới cho từng sản phẩm từ file đơn hàng (Sapo hoặc CSV). Xử lý ngay trên trình duyệt, không tải file lên máy chủ." />
+    <title>Dự báo bán hàng</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b64be'/%3E%3Cpath d='M7 22l6-7 5 4 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Bỏ qua tới nội dung chính</a>
+    <header class="top">
+      <div class="wrap top-inner">
+        <div class="brand"><span class="logo" aria-hidden="true">↗</span> Dự báo bán hàng</div>
+        <p class="privacy">🔒 File được xử lý ngay trên trình duyệt của bạn, không gửi lên máy chủ nào.</p>
+      </div>
+    </header>
+    <main id="main" class="wrap">
+      <section class="card" aria-labelledby="form-title">
+        <h1 id="form-title">Dự báo số lượng bán cho từng sản phẩm</h1>
+        <p class="subtle">
+          Chọn file đơn hàng xuất từ Sapo (“Danh sách đơn hàng”, tải nguyên bản) hoặc file CSV / Excel có các cột ngày, mã hàng, số lượng. Hệ thống tự cộng số lượng bán theo ngày, thử nhiều cách dự báo trên các tuần gần nhất và chọn cách sai lệch ít nhất.
+        </p>
+        <form id="form" novalidate>
+          <div id="drop" class="drop">
+            <label for="file" class="drop-label">
+              <strong>Chọn file đơn hàng</strong> hoặc kéo thả vào đây
+              <span class="subtle">.xlsx hoặc .csv</span>
+            </label>
+            <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt" aria-describedby="file-err" />
+            <p id="file-name" class="file-name" aria-live="polite"></p>
+            <p id="file-err" class="err" role="alert"></p>
+          </div>
+          <div class="grid">
+            <div class="field">
+              <label for="level">Dự báo theo</label>
+              <select id="level" name="level">
+                <option value="model">Mẫu sản phẩm (khuyên dùng)</option>
+                <option value="sku">Từng mã màu / size</option>
+              </select>
+              <p class="hint">Mẫu = phần mã trước dấu “-”, ví dụ 169-XANHWASH-L thuộc mẫu 169.</p>
+            </div>
+            <div class="field">
+              <label for="horizon">Số ngày dự báo</label>
+              <input id="horizon" name="horizon" type="number" min="1" max="28" value="7" inputmode="numeric" aria-describedby="horizon-err" />
+              <p id="horizon-err" class="err" role="alert"></p>
+            </div>
+            <div class="field">
+              <label for="maxUnits">Bỏ đơn sỉ / bất thường trên (sp/đơn)</label>
+              <input id="maxUnits" name="maxUnits" type="number" min="1" max="100000" value="50" inputmode="numeric" aria-describedby="maxUnits-err" />
+              <p id="maxUnits-err" class="err" role="alert"></p>
+            </div>
+            <fieldset class="field checks">
+              <legend>Lọc dữ liệu</legend>
+              <label><input type="checkbox" id="excludeZero" checked /> Bỏ dòng giá 0đ (quà tặng, bao bì)</label>
+              <label><input type="checkbox" id="subtractReturns" /> Trừ hàng khách trả lại</label>
+              <p class="hint">Đơn đã huỷ luôn được loại. Tên, số điện thoại, địa chỉ khách không được đọc.</p>
+            </fieldset>
+          </div>
+          <div class="actions">
+            <button id="run" type="submit" class="btn primary">Tính dự báo</button>
+            <span id="status" class="subtle" aria-live="polite"></span>
+          </div>
+          <p id="form-err" class="err" role="alert"></p>
+        </form>
+      </section>
+      <section id="results" hidden></section>
+    </main>
+    <footer class="wrap foot subtle">
+      Phương pháp: so sánh “bằng tuần trước”, trung bình 2 tuần, trọng số 4 tuần, trọng số 12 tuần học từ lịch sử và kết hợp, trên tối đa 16 tuần gần nhất.
+      <a href="https://github.com/huynhvi23992-jpg/dubaohangban" rel="noopener">Mã nguồn</a>
+    </footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
