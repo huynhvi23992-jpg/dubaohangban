@@ -786,14 +786,15 @@ export function splitToSkus(model: ReturnType<typeof forecastSales>, preparedSku
   };
 }
 
-export function run(rows: Raw[][], opts: Partial<Options> = {}): Result {
+/** historyDays only sets how many past days are returned for charts; it does not change the forecast. */
+export function run(rows: Raw[][], opts: Partial<Options> = {}, historyDays = 28): Result {
   const o: Options = { ...DEFAULT_OPTIONS, ...opts };
   const lines = normalizeExport(rows);
   const clean = { excludeZeroPrice: o.excludeZeroPrice, subtractReturns: o.subtractReturns, maxUnitsPerOrder: o.maxUnitsPerOrder };
   const { rows: prepared, stats } = prepareLines(lines, 'model', clean);
-  const model = forecastSales(prepared, o.horizon);
+  const model = forecastSales(prepared, o.horizon, historyDays);
   let result: Omit<Result, 'prep' | 'options' | 'level'>;
-  if (o.level === 'sku') result = splitToSkus(model, prepareLines(lines, 'sku', clean).rows);
+  if (o.level === 'sku') result = splitToSkus(model, prepareLines(lines, 'sku', clean).rows, historyDays);
   else {
     const { _internal: _drop, ...rest } = model;
     void _drop;
