@@ -164,3 +164,51 @@ describe('colour/size events', () => {
     expect(r.events!.warnings.join(' ')).toMatch(/D-Z/);
   });
 });
+
+describe('seasons learned per product and season name', () => {
+  // Made-up shop over 420 days: kaki (K) sells less in the hot season and more in the cold one;
+  // polo (P) does the opposite. The forecast window is next year's hot season.
+  const D = 420;
+  const hot = [100, 190], cold = [280, 370];
+  const effect: Record<string, { hot: number; cold: number }> = { K: { hot: 0.6, cold: 1.2 }, P: { hot: 1.3, cold: 0.8 } };
+  const r = rng(11);
+  const rows: Raw[][] = [['date', 'order_id', 'sku', 'name', 'quantity', 'amount']];
+  let o = 0;
+  for (let d = 0; d < D; d++)
+    for (const m of ['K', 'P']) {
+      let mu = 8;
+      if (d >= hot[0] && d <= hot[1]) mu *= effect[m].hot;
+      if (d >= cold[0] && d <= cold[1]) mu *= effect[m].cold;
+      const q = poisson(r, mu);
+      if (q > 0) rows.push([`${dmy(d)} 10:00:00`, `O${o++}`, `${m}-M`, `Mẫu ${m} - M`, q, 100000 * q]);
+    }
+  const past: EventSpec[] = [
+    { type: 'season', name: 'Mùa nóng', from: iso(hot[0]), to: iso(hot[1]) },
+    { type: 'season', name: 'Mùa lạnh', from: iso(cold[0]), to: iso(cold[1]) },
+  ];
+
+  it('gives each product its own multiplier and does not mix hot with cold', () => {
+    const plain = run(rows, { horizon: 30 });
+    const f = plain.forecastDates;
+    const res = run(rows, { horizon: 30, events: [...past, { type: 'season', name: ' mùa  NÓNG ', from: f[0], to: f[29] }] });
+    const item = res.events!.items[2];
+    const by = Object.fromEntries(item.byProduct!.map((b) => [b.key, b]));
+    expect(by.K.multiplier).toBeGreaterThan(0.5);
+    expect(by.K.multiplier).toBeLessThan(0.7);
+    expect(by.P.multiplier).toBeGreaterThan(1.2);
+    expect(by.P.multiplier).toBeLessThan(1.4);
+    expect(by.K.source).toBe('own');
+    for (const [k, m] of [['K', by.K.multiplier], ['P', by.P.multiplier]] as const) {
+      const a = plain.series.find((x) => x.key === k)!, b = res.series.find((x) => x.key === k)!;
+      expect(b.forecastTotal / a.forecastTotal).toBeGreaterThan(m - 0.15);
+      expect(b.forecastTotal / a.forecastTotal).toBeLessThan(m + 0.15);
+    }
+    expect(res.events!.types.some((t) => t.type === 'season')).toBe(false);
+  });
+
+  it('warns when that season was never recorded', () => {
+    const f = run(rows, { horizon: 7 }).forecastDates;
+    const res = run(rows, { horizon: 7, events: [...past, { type: 'season', name: 'Mùa mưa', from: f[0], to: f[6] }] });
+    expect(res.events!.warnings.join(' ')).toMatch(/chưa có mùa “Mùa mưa”/);
+  });
+});

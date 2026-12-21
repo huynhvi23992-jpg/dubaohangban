@@ -16,6 +16,12 @@
  * events are applied on the SKU grid; at model level their lost sales are
  * added back to the model, and on affected days the model is scaled by
  * 1 - share × (1 - multiplier) of the SKUs concerned.
+ *
+ * Seasons ("Theo mùa") learn per product and per season name: "Mùa nóng"
+ * on model 181 uses how 181 sold in the OTHER "Mùa nóng" events (e.g. last
+ * year's), so kaki can drop while polo rises in the same season. A product
+ * with too little history in that season falls back to the season's pooled
+ * ratio over all its products. Other types pool per type, as before.
  */
 
 export type EventType = 'promo' | 'holiday' | 'arrival' | 'stockout' | 'season' | 'trend' | 'other';
@@ -49,6 +55,8 @@ export interface EventInfo {
   from: string;
   to: string;
   scope: string;
+  /** Seasons: learned multiplier per model (or colour/size) for the forecast. */
+  byProduct?: { key: string; multiplier: number; source: 'own' | 'season' }[];
   /** Number of products (series of the grid it was applied on) it touches. */
   matched: number;
   pastDays: number;
@@ -127,9 +135,14 @@ interface Core {
   B: Map<number, number>;
   learnable: (e: Ev) => boolean;
   multOf: (e: Ev, loo: boolean) => { m: number | null; source: EventInfo['source'] };
+  multOfS: (e: Ev, s: number, loo: boolean) => { m: number | null; own: boolean };
 }
 
-function core(all: EventSpec[], ids: number[], g: Grid, modelOf: (k: string) => string, pooled: { A: Map<number, number>; B: Map<number, number>; type: Map<number, EventType> }): Core {
+/** Events learn together when they share this key: seasons by name, other types by type. */
+const groupOf = (e: EventSpec) => (e.type === 'season' ? `season|${(e.name ?? '').trim().toLowerCase().replace(/\s+/g, ' ')}` : e.type);
+type Pooled = { A: Map<number, number>; B: Map<number, number>; type: Map<number, EventType>; group: Map<number, string> };
+
+function core(all: EventSpec[], ids: number[], g: Grid, modelOf: (k: string) => string, pooled: Pooled): Core {
   const { h, mat, keys, firstDay, nDays } = g;
   const S = h.length;
   const ev: Ev[] = ids.map((id) => {
@@ -155,35 +168,50 @@ function core(all: EventSpec[], ids: number[], g: Grid, modelOf: (k: string) => 
       clean[s][t] = normal[s][t];
     }
   const A = new Map<number, number>(), B = new Map<number, number>();
+  const As = new Map<number, Float64Array>(), Bs = new Map<number, Float64Array>();
   for (let s = 0; s < S; s++)
     for (let t = 0; t < nDays; t++) {
       const id = mark[s][t];
       if (id < 0) continue;
+      if (!As.has(id)) { As.set(id, new Float64Array(S)); Bs.set(id, new Float64Array(S)); }
+      As.get(id)![s] += h[s][t];
+      Bs.get(id)![s] += normal[s][t];
       A.set(id, (A.get(id) ?? 0) + h[s][t]);
       B.set(id, (B.get(id) ?? 0) + normal[s][t]);
       pooled.A.set(id, (pooled.A.get(id) ?? 0) + h[s][t]);
       pooled.B.set(id, (pooled.B.get(id) ?? 0) + normal[s][t]);
       pooled.type.set(id, all[id].type);
+      pooled.group.set(id, groupOf(all[id]));
     }
   const learnable = (e: Ev) => e.type !== 'stockout' && (B.get(e.id) ?? 0) >= MIN_NORMAL_UNITS;
   // ratios pool over every grid's events of the same type (model and colour/size events)
-  const ratioFor = (type: EventType, exclude: number | null): number | null => {
+  const ratioFor = (group: string, exclude: number | null): number | null => {
     let a = 0, b = 0;
-    for (const [id, t] of pooled.type) if (t === type && id !== exclude && t !== 'stockout' && (pooled.B.get(id) ?? 0) >= MIN_NORMAL_UNITS) { a += pooled.A.get(id) ?? 0; b += pooled.B.get(id) ?? 0; }
+    for (const [id, gr] of pooled.group) if (gr === group && id !== exclude && pooled.type.get(id) !== 'stockout' && (pooled.B.get(id) ?? 0) >= MIN_NORMAL_UNITS) { a += pooled.A.get(id) ?? 0; b += pooled.B.get(id) ?? 0; }
     return b >= MIN_NORMAL_UNITS ? clampRatio(a / b) : null;
   };
   const multOf = (e: Ev, loo: boolean): { m: number | null; source: EventInfo['source'] } => {
     if (e.type === 'stockout') return { m: 0, source: 'fixed' };
     if (e.effect != null) return { m: 1 + e.effect, source: 'user' };
-    const r = ratioFor(e.type, loo ? e.id : null);
+    const r = ratioFor(groupOf(e), loo ? e.id : null);
     return r == null ? { m: null, source: 'none' } : { m: r, source: 'learned' };
+  };
+  // seasons: this product's own ratio in the other events of the same season
+  const multOfS = (e: Ev, s: number, loo: boolean): { m: number | null; own: boolean } => {
+    if (e.type === 'season' && e.effect == null) {
+      const gr = groupOf(e);
+      let a = 0, b = 0;
+      for (const o of ev) if (o.id !== (loo ? e.id : -1) && groupOf(o) === gr) { a += As.get(o.id)?.[s] ?? 0; b += Bs.get(o.id)?.[s] ?? 0; }
+      if (b >= MIN_NORMAL_UNITS) return { m: clampRatio(a / b), own: true };
+    }
+    return { m: multOf(e, loo).m, own: false };
   };
   const byId = new Map(ev.map((e) => [e.id, e]));
   let pastCache: Float64Array[] | null = null;
   const past = () => {
     if (pastCache) return pastCache;
     pastCache = h.map(() => new Float64Array(nDays).fill(1));
-    for (let s = 0; s < S; s++) for (let t = 0; t < nDays; t++) if (mark[s][t] >= 0) pastCache[s][t] = multOf(byId.get(mark[s][t])!, true).m ?? 1;
+    for (let s = 0; s < S; s++) for (let t = 0; t < nDays; t++) if (mark[s][t] >= 0) pastCache[s][t] = multOfS(byId.get(mark[s][t])!, s, true).m ?? 1;
     return pastCache;
   };
   const fut = new Map<number, number>();
@@ -195,13 +223,14 @@ function core(all: EventSpec[], ids: number[], g: Grid, modelOf: (k: string) => 
       if (t < e.a || t > e.b || !e.series.includes(s)) continue;
       if (e.type === 'stockout') { out = true; break; }
       if (m === 1) {
-        if (!fut.has(e.id)) fut.set(e.id, multOf(e, false).m ?? 1);
-        m = fut.get(e.id)!;
+        const k = e.id * S + s;
+        if (!fut.has(k)) fut.set(k, multOfS(e, s, false).m ?? 1);
+        m = fut.get(k)!;
       }
     }
     return out ? 0 : m;
   };
-  return { ev, clean, mult, A, B, learnable, multOf };
+  return { ev, clean, mult, A, B, learnable, multOf, multOfS };
 }
 
 export interface EventContext {
@@ -223,7 +252,10 @@ function describe(all: EventSpec[], cores: { c: Core; g: Grid; modelOf: (k: stri
     const { m, source } = c.multOf(e, false);
     const tag = `${label} ${spec.name ? `“${spec.name}” ` : ''}(${dm(spec.from)}–${dm(spec.to)})`;
     if (!e.series.length) warnings.push(`${tag}: không tìm thấy ${spec.keys?.length ? `mã ${spec.keys.map(up).join(', ')}` : 'sản phẩm nào'} trong file nên chưa được dùng.`);
-    else if (futureDays > 0 && source === 'none') warnings.push(`${tag}: chưa có đợt ${label.toLowerCase()} nào trong dữ liệu cũ để tự tính mức ảnh hưởng, nên dự báo chưa cộng thêm. Hãy nhập % dự kiến nếu muốn tính.`);
+    else if (futureDays > 0 && source === 'none')
+      warnings.push(spec.type === 'season'
+        ? `${tag}: dữ liệu cũ chưa có mùa ${spec.name ? `“${spec.name}”` : 'nào'} được ghi trong lịch, nên dự báo chưa tính mùa này. Hãy ghi thêm mùa đó của năm trước (cùng tên) hoặc nhập % dự kiến.`
+        : `${tag}: chưa có đợt ${label.toLowerCase()} nào trong dữ liệu cũ để tự tính mức ảnh hưởng, nên dự báo chưa cộng thêm. Hãy nhập % dự kiến nếu muốn tính.`);
     if (unknownKeys.length && e.series.length) warnings.push(`Không tìm thấy mã ${unknownKeys.join(', ')} trong file.`);
     return {
       type: spec.type, label, name: spec.name ?? '', from: spec.from, to: spec.to,
@@ -231,10 +263,13 @@ function describe(all: EventSpec[], cores: { c: Core; g: Grid; modelOf: (k: stri
       matched: e.series.length, pastDays, futureDays,
       actualUnits: Math.round(c.A.get(id) ?? 0), normalUnits: Math.round(c.B.get(id) ?? 0),
       multiplier: m == null ? null : Math.round(m * 100) / 100, source, unknownKeys,
+      ...(spec.type === 'season' && spec.effect == null && futureDays > 0
+        ? { byProduct: e.series.flatMap((s) => { const r = c.multOfS(e, s, false); return r.m == null ? [] : [{ key: g.keys[s], multiplier: Math.round(r.m * 100) / 100, source: r.own ? 'own' as const : 'season' as const }]; }) }
+        : {}),
     };
   });
   const types: EventTypeInfo[] = (Object.keys(EVENT_LABELS) as EventType[])
-    .filter((t) => all.some((e) => e.type === t))
+    .filter((t) => t !== 'season' && all.some((e) => e.type === t)) // seasons are learned per name and product: see items
     .map((t) => {
       if (t === 'stockout') return { type: t, label: EVENT_LABELS[t], events: all.filter((e) => e.type === t).length, ratio: 0 };
       let a = 0, b = 0, n = 0;
@@ -256,7 +291,7 @@ export function buildEventContext(
   modelOf: (k: string) => string,
   sku?: { grid: Grid; groups: number[]; shares: (clean: Float64Array[], upto: number) => number[] },
 ): EventContext {
-  const pooled = { A: new Map<number, number>(), B: new Map<number, number>(), type: new Map<number, EventType>() };
+  const pooled: Pooled = { A: new Map(), B: new Map(), type: new Map(), group: new Map() };
   const allIds = events.map((_, i) => i);
   const skuIds = sku ? allIds.filter((i) => events[i].keys?.some(isSkuKey)) : [];
   // An event with both model and colour/size codes is split by the caller; see splitMixed().

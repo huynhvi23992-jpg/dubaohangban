@@ -622,6 +622,11 @@ function eventsCard(r: Result) {
   const effect = (i: NonNullable<Result['events']>['items'][number]) => {
     if (i.type === 'stockout') return i.futureDays ? 'Dự báo 0 sp trong những ngày này' : 'Đã bỏ khỏi mức bán bình thường';
     const past = i.pastDays && i.normalUnits >= 5 ? `Đã bán ×${num(i.actualUnits / i.normalUnits, 1)} so với bình thường (${num(i.actualUnits)} / ${num(i.normalUnits)} sp)` : i.pastDays ? 'Đã bỏ khỏi mức bán bình thường' : '';
+    if (i.byProduct?.length) {
+      const list = [...i.byProduct].sort((x, y) => x.multiplier - y.multiplier).map((b) => `${b.key} ×${num(b.multiplier, 2)}${b.source === 'season' ? '*' : ''}`).join(' · ');
+      const star = i.byProduct.some((b) => b.source === 'season') ? ' (* = mẫu chưa đủ dữ liệu mùa này, dùng mức chung của mùa)' : '';
+      return [past, `Dự báo theo từng mẫu, học từ cùng mùa năm trước: ${list}${star}`].filter(Boolean).join(' · ');
+    }
     const fut = !i.futureDays ? '' : i.multiplier == null ? 'Chưa cộng vào dự báo (chưa có dữ liệu để học)' : `Dự báo ×${num(i.multiplier, 2)}${i.source === 'user' ? ' (theo % đã nhập)' : ' (học từ các đợt cùng loại)'}`;
     return [past, fut].filter(Boolean).join(' · ');
   };
