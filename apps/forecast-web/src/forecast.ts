@@ -115,6 +115,13 @@ function ymd(y: number, mo: number, d: number): number {
   return back.getUTCDate() === d ? t / DAY_MS : NaN;
 }
 export const isoDay = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
+const dmyIso = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+/** YYYY-MM-DD → days since epoch, or null. */
+export function parseIso(s: string | undefined): number | null {
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const ms = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.round(ms / DAY_MS) : null;
+}
 /** Monday = 0 … Sunday = 6, as pandas dayofweek. */
 export const dow = (day: number) => (((day + 3) % 7) + 7) % 7;
 
@@ -142,7 +149,12 @@ export interface Options {
   excludeZeroPrice: boolean;
   subtractReturns: boolean;
   maxUnitsPerOrder: number | null;
+  /** Optional custom window (YYYY-MM-DD, inclusive). Overrides horizon. */
+  startDate?: string;
+  endDate?: string;
 }
+export const MAX_HORIZON = 92;
+export const MAX_LEAD_DAYS = 120;
 export const DEFAULT_OPTIONS: Options = { level: 'model', horizon: 7, excludeZeroPrice: true, subtractReturns: false, maxUnitsPerOrder: 50 };
 
 export interface PrepStats {
@@ -550,7 +562,7 @@ function stockCoverage(parts: Part[], table: IntervalRow[]): number | null {
   return round(idx.filter((i, j) => a[i] <= Math.ceil(p80[j] - 1e-9)).length / idx.length, 3);
 }
 
-function weekdayShape(h: Mat, firstDay: number, upto: number, horizon: number): number[] {
+function weekdayShape(h: Mat, firstDay: number, upto: number, horizon: number, offset = 0): number[] {
   const lo = Math.max(0, upto - 56);
   const sum = new Array(7).fill(0);
   const cnt = new Array(7).fill(0);
@@ -563,7 +575,7 @@ function weekdayShape(h: Mat, firstDay: number, upto: number, horizon: number): 
   const prof = sum.map((s, d) => s / cnt[d]);
   const mean = prof.reduce((n, v) => n + v, 0) / 7;
   if (mean <= 0) return new Array(horizon).fill(1);
-  const shape = Array.from({ length: horizon }, (_, i) => prof[dow(firstDay + upto + i)] / mean);
+  const shape = Array.from({ length: horizon }, (_, i) => prof[dow(firstDay + upto + offset + i)] / mean);
   const tot = shape.reduce((n, v) => n + v, 0);
   return tot > 0 ? shape.map((v) => (v * horizon) / tot) : new Array(horizon).fill(1);
 }
@@ -621,6 +633,7 @@ interface Internal {
   keys: string[];
   cuts: number[];
   bt: number;
+  bo: number;
   levelsByCut: Map<number, number[]>;
   fc: number[][];
 }
@@ -650,8 +663,13 @@ function buildSeries(i: number, d: Daily, fcRow: number[], lo: number, hi: numbe
 
 const sortSeries = (s: Series[]) => s.sort((a, b) => b.forecastTotal - a.forecastTotal || b.totalUnits - a.totalUnits || pyCmp(a.key, b.key));
 
-export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 28, maxWindows = 16): Omit<Result, 'prep' | 'options' | 'level'> & { _internal: Internal } {
-  if (!(horizon >= 1 && horizon <= 28)) throw new Error('Số ngày dự báo phải từ 1 đến 28');
+/**
+ * offset = days skipped after the last data day before the forecast window starts.
+ * With offset 0 and horizon <= 28 this matches services/ml sales_forecast exactly.
+ */
+export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 28, maxWindows = 16, offset = 0): Omit<Result, 'prep' | 'options' | 'level'> & { _internal: Internal } {
+  if (!(horizon >= 1 && horizon <= MAX_HORIZON)) throw new Error(`Số ngày dự báo phải từ 1 đến ${MAX_HORIZON}`);
+  if (!(offset >= 0 && offset + horizon <= MAX_LEAD_DAYS)) throw new Error(`Chỉ dự báo được tối đa ${MAX_LEAD_DAYS} ngày sau ngày cuối có dữ liệu`);
   const d = dailyMatrix(prepared);
   const { h, mat, nDays, firstDay } = d;
   if (nDays < MIN_HISTORY_DAYS) throw new Error(`Cần ít nhất ${MIN_HISTORY_DAYS} ngày dữ liệu (hiện có ${nDays} ngày)`);
@@ -660,9 +678,11 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     return false;
   };
 
-  const bt = Math.min(horizon, Math.max(1, nDays - 14));
+  // Backtest the same lead time and window length, shortened only when the data is too short.
+  const bo = Math.min(offset, Math.max(0, nDays - 21));
+  const bt = Math.min(horizon, Math.max(1, nDays - 14 - bo));
   let cuts: number[] = [];
-  for (let c = nDays - bt; c > 13; c -= 7) cuts.push(c);
+  for (let c = nDays - bo - bt; c > 13; c -= 7) cuts.push(c);
   cuts = cuts.slice(0, maxWindows).reverse();
   const perMethod = new Map<string, Part[]>();
   const seen: Set<string>[] = [];
@@ -671,7 +691,7 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     const levels = weeklyLevels(h, cut, bt);
     levelsByCut.set(cut, levels);
     const act = h.map((_, i) => startedBefore(i, cut));
-    const actual = h.map((r) => sumRange(r, cut, cut + bt)).filter((_, i) => act[i]);
+    const actual = h.map((r) => sumRange(r, cut + bo, cut + bo + bt)).filter((_, i) => act[i]);
     seen.push(new Set(Object.keys(levels)));
     for (const [name, lvl] of Object.entries(levels)) {
       const arr = perMethod.get(name) ?? perMethod.set(name, []).get(name)!;
@@ -690,7 +710,7 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
   const shopQ = shopRatio.length >= 5 ? [quantile(shopRatio, 0.1), quantile(shopRatio, 0.9)] : [0.7, 1.3];
 
   const level = weeklyLevels(h, nDays, horizon)[best];
-  const shape = weekdayShape(h, firstDay, nDays, horizon);
+  const shape = weekdayShape(h, firstDay, nDays, horizon, offset);
   const fc = level.map((l) => shape.map((s) => (l / 7) * s));
   const totals = fc.map((r) => r.reduce((n, v) => n + v, 0));
   const { lo, p80, hi } = applyInterval(totals, interval);
@@ -704,14 +724,14 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     dataEnd: isoDay(firstDay + nDays - 1),
     dataDays: nDays,
     historyDates: Array.from({ length: nDays - h0 }, (_, i) => isoDay(firstDay + h0 + i)),
-    forecastDates: Array.from({ length: horizon }, (_, i) => isoDay(firstDay + nDays + i)),
+    forecastDates: Array.from({ length: horizon }, (_, i) => isoDay(firstDay + nDays + offset + i)),
     method: best,
     methodLabel: METHOD_LABELS[best],
     backtest: {
       days: bt,
       windows,
       from: isoDay(firstDay + (windows ? cuts[cuts.length - windows] : 0)),
-      to: isoDay(firstDay + (cuts.length ? Math.min(nDays - 1, cuts[cuts.length - 1] + bt - 1) : nDays - 1)),
+      to: isoDay(firstDay + (cuts.length ? Math.min(nDays - 1, cuts[cuts.length - 1] + bo + bt - 1) : nDays - 1)),
       scores,
       labels: METHOD_LABELS,
       interval,
@@ -728,7 +748,7 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     },
     seriesCount: series.length,
     series,
-    _internal: { keys: d.keys, cuts: winCuts, bt, levelsByCut: new Map(winCuts.map((c) => [c, levelsByCut.get(c)![best]])), fc },
+    _internal: { keys: d.keys, cuts: winCuts, bt, bo, levelsByCut: new Map(winCuts.map((c) => [c, levelsByCut.get(c)![best]])), fc },
   };
 }
 
@@ -760,7 +780,7 @@ export function splitToSkus(model: ReturnType<typeof forecastSales>, preparedSku
     const lvl = internal.levelsByCut.get(cut)!.map((v) => (v * internal.bt) / 7);
     const share = skuShares(h, groups, nG, cut);
     const act = d.keys.map((_, i) => keep[i] && mat[i].slice(0, cut).some((v) => !Number.isNaN(v)));
-    parts.push([h.map((r) => sumRange(r, cut, cut + internal.bt)).filter((_, i) => act[i]), share.map((s, i) => lvl[groups[i]] * s).filter((_, i) => act[i])]);
+    parts.push([h.map((r) => sumRange(r, cut + internal.bo, cut + internal.bo + internal.bt)).filter((_, i) => act[i]), share.map((s, i) => lvl[groups[i]] * s).filter((_, i) => act[i])]);
   }
   const score = parts.length ? summarize(parts) : null;
   const share = skuShares(h, groups, nG, nDays).map((s, i) => (keep[i] ? s : 0));
@@ -792,7 +812,18 @@ export function run(rows: Raw[][], opts: Partial<Options> = {}, historyDays = 28
   const lines = normalizeExport(rows);
   const clean = { excludeZeroPrice: o.excludeZeroPrice, subtractReturns: o.subtractReturns, maxUnitsPerOrder: o.maxUnitsPerOrder };
   const { rows: prepared, stats } = prepareLines(lines, 'model', clean);
-  const model = forecastSales(prepared, o.horizon, historyDays);
+  let offset = 0;
+  if (o.startDate || o.endDate) {
+    const s = parseIso(o.startDate), e = parseIso(o.endDate);
+    if (s == null || e == null) throw new Error('Hãy chọn đủ ngày bắt đầu và ngày kết thúc');
+    if (e < s) throw new Error('Ngày kết thúc phải sau ngày bắt đầu');
+    const lastDay = prepared.reduce((m, p) => Math.max(m, p.day), -Infinity);
+    if (!isFinite(lastDay)) throw new Error('Không có dòng bán hợp lệ để dự báo');
+    if (s <= lastDay) throw new Error(`Ngày bắt đầu phải sau ngày cuối có dữ liệu (${dmyIso(isoDay(lastDay))})`);
+    offset = s - lastDay - 1;
+    o.horizon = e - s + 1;
+  }
+  const model = forecastSales(prepared, o.horizon, historyDays, 16, offset);
   let result: Omit<Result, 'prep' | 'options' | 'level'>;
   if (o.level === 'sku') result = splitToSkus(model, prepareLines(lines, 'sku', clean).rows, historyDays);
   else {

@@ -14,6 +14,7 @@
   --series-1: #257de0;
   --series-1-soft: #b6d5f8;
   --series-2: #f47230;
+  --series-2-soft: #f9b48f;
   --band: rgba(244, 114, 48, 0.16);
   --area: rgba(37, 125, 224, 0.08);
   --good: #0aac23;
@@ -40,6 +41,7 @@
     --series-1: #338ced;
     --series-1-soft: #1f4f86;
     --series-2: #e76624;
+    --series-2-soft: #8a4019;
     --band: rgba(231, 102, 36, 0.22);
     --area: rgba(51, 140, 237, 0.12);
     --good: #0aac23;
@@ -227,3 +229,16 @@ td.sparkcell .spark { width: 90px; height: 28px; display: block; }
   .chart.wide svg { min-width: 600px; }
   .hero-value { font-size: 52px; }
 }
+
+/* forecast period picker */
+.period { grid-column: 1 / -1; }
+.seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.seg label { position: relative; margin: 0; font-weight: 500; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: inline-flex; align-items: center; height: 38px; padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); cursor: pointer; transition: background .12s, border-color .12s; }
+.seg label:hover span { background: var(--muted); }
+.seg input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); font-weight: 650; }
+.seg input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+.custom { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.custom label { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; margin: 0; }
+.custom input[type='date'] { height: 38px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--fg); padding: 0 10px; font: inherit; }

@@ -87,8 +87,45 @@ function readInt(id: string, min: number, max: number, label: string): number | 
   setErr(`${id}-err`, msg, input);
   return msg ? null : v;
 }
-for (const [id, min, max, label] of [['horizon', 1, 28, 'số ngày dự báo'], ['maxUnits', 1, 100000, 'ngưỡng đơn sỉ']] as const)
-  $(id).addEventListener('input', () => readInt(id, min, max, label));
+$('maxUnits').addEventListener('input', () => readInt('maxUnits', 1, 100000, 'ngưỡng đơn sỉ'));
+
+// ---- forecast period ----
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+const periodValue = () => (form.querySelector('input[name="period"]:checked') as HTMLInputElement | null)?.value ?? '7';
+const startInput = $<HTMLInputElement>('startDate');
+const endInput = $<HTMLInputElement>('endDate');
+function onPeriod() {
+  const custom = periodValue() === 'custom';
+  $('custom').hidden = !custom;
+  $('period-hint').textContent = custom
+    ? 'Chọn ngày sau ngày cuối cùng có trong file, dài tối đa 92 ngày.'
+    : 'Tính từ ngày sau ngày cuối cùng có trong file.';
+  if (custom && !startInput.value) {
+    const tomorrow = isoLocal(new Date(Date.now() + 86_400_000));
+    startInput.value = tomorrow;
+    endInput.value = addDays(tomorrow, 29);
+  }
+  setErr('period-err', '');
+}
+form.querySelectorAll('input[name="period"]').forEach((el) => el.addEventListener('change', onPeriod));
+for (const el of [startInput, endInput]) el.addEventListener('change', () => readPeriod());
+
+/** Returns the period options, or null after showing an error. */
+function readPeriod(): Pick<Options, 'horizon' | 'startDate' | 'endDate'> | null {
+  const v = periodValue();
+  if (v !== 'custom') { setErr('period-err', ''); return { horizon: Number(v) }; }
+  const s = startInput.value, e = endInput.value;
+  let msg = '';
+  if (!s || !e) msg = 'Hãy chọn đủ ngày bắt đầu và ngày kết thúc.';
+  else if (daysBetween(s, e) < 0) msg = 'Ngày kết thúc phải sau ngày bắt đầu.';
+  else if (daysBetween(s, e) + 1 > 92) msg = `Khoảng đang chọn dài ${daysBetween(s, e) + 1} ngày. Hãy chọn tối đa 92 ngày.`;
+  setErr('period-err', msg);
+  startInput.setAttribute('aria-invalid', msg && !s ? 'true' : 'false');
+  endInput.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  return msg ? null : { horizon: daysBetween(s, e) + 1, startDate: s, endDate: e };
+}
 
 let worker: Worker | null = null;
 function compute(f: File, options: Options): Promise<Result> {
@@ -111,15 +148,15 @@ form.addEventListener('submit', async (e) => {
   $('form-err').textContent = '';
   const fileMsg = validateFile(file);
   setErr('file-err', fileMsg, fileInput);
-  const horizon = readInt('horizon', 1, 28, 'số ngày dự báo');
+  const periodOpts = readPeriod();
   const maxUnits = readInt('maxUnits', 1, 100000, 'ngưỡng đơn sỉ');
-  if (fileMsg || horizon == null || maxUnits == null || !file) {
+  if (fileMsg || periodOpts == null || maxUnits == null || !file) {
     (form.querySelector('[aria-invalid="true"]') as HTMLElement | null)?.focus();
     return;
   }
   const options: Options = {
     level: $<HTMLSelectElement>('level').value === 'sku' ? 'sku' : 'model',
-    horizon,
+    ...periodOpts,
     maxUnitsPerOrder: maxUnits,
     excludeZeroPrice: $<HTMLInputElement>('excludeZero').checked,
     subtractReturns: $<HTMLInputElement>('subtractReturns').checked,
@@ -151,6 +188,16 @@ const setup = $('setup');
 const sumOf = (xs: number[]) => xs.reduce((n, v) => n + (isFinite(v) ? v : 0), 0);
 /** Forecast scaled to 7 days so it compares with "last 7 days" whatever the horizon. */
 const per7 = (r: Result, v: number) => (v * 7) / r.horizon;
+/**
+ * What a forecast total is compared with: the same number of past days when the
+ * returned history is long enough, otherwise the last 7 days with the forecast scaled to 7 days.
+ */
+function base(r: Result, hist: number[], fcTotal: number): { now: number; before: number; label: string; same: boolean } {
+  const n = r.horizon;
+  if (hist.length >= n) return { now: fcTotal, before: sumOf(hist.slice(-n)), label: `${n} ngày gần nhất`, same: true };
+  return { now: per7(r, fcTotal), before: sumOf(hist.slice(-7)), label: '7 ngày gần nhất (quy về 7 ngày)', same: false };
+}
+const gapDays = (r: Result) => daysBetween(r.dataEnd, r.forecastDates[0]) - 1;
 const levelLabel = (r: Result) => (r.level === 'sku' ? 'mã màu/size' : 'mẫu');
 const period = (r: Result) => `${dm(r.forecastDates[0])} – ${dm(r.forecastDates[r.forecastDates.length - 1])}`;
 
@@ -216,17 +263,17 @@ function render(r: Result, fileName: string) {
       h('div', {},
         h('div', { class: 'eyebrow' }, 'Kết quả dự báo'),
         h('div', { class: 'filebar-name' }, fileName),
-        h('div', { class: 'hint' }, `Dữ liệu ${dmy(r.dataStart)} – ${dmy(r.dataEnd)} (${num(r.dataDays)} ngày) · theo ${levelLabel(r)} · ${num(r.horizon)} ngày tới`)),
+        h('div', { class: 'hint' }, `Dữ liệu ${dmy(r.dataStart)} – ${dmy(r.dataEnd)} (${num(r.dataDays)} ngày) · theo ${levelLabel(r)} · dự báo ${period(r)} (${num(r.horizon)} ngày)`)),
       h('div', { class: 'filebar-actions' }, again, dl)),
     h('div', { class: 'hero-row' }, heroCard(r), kpiGrid(r)),
     h('div', { class: 'grid-3' },
-      card('span-2', 'Số lượng bán theo tuần', `${weeks(r.totals.history, r.historyDates).length} tuần gần nhất và dự báo · cột cam là dự báo`, weeklyChart(r)),
+      card('span-2', 'Số lượng bán theo tuần', `${Math.min(12, weeks(r.totals.history, r.historyDates).length)} tuần gần nhất và dự báo · cột cam là dự báo`, weeklyChart(r)),
       card('', 'Bán theo thứ trong tuần', 'Trung bình mỗi ngày, 8 tuần gần nhất', weekdayChart(r))),
     h('div', { class: 'grid-3' },
       h('section', { class: 'card span-2', id: 'chart-card' }),
-      card('', `Bán chạy nhất ${r.horizon === 7 ? 'tuần tới' : `${r.horizon} ngày tới`}`, 'Bấm để xem biểu đồ riêng', topList(r))),
+      card('', r.horizon === 7 && !gapDays(r) ? 'Bán chạy nhất tuần tới' : `Bán chạy nhất ${period(r)}`, 'Bấm để xem biểu đồ riêng', topList(r))),
     h('div', { class: 'grid-3' },
-      card('span-2', 'Biến động đáng chú ý', 'Dự báo so với 7 ngày gần nhất, xếp theo số lượng chênh lệch. Bấm để xem biểu đồ.',
+      card('span-2', 'Biến động đáng chú ý', `Dự báo so với ${base(r, r.totals.history, 0).label}, xếp theo số lượng chênh lệch. Bấm để xem biểu đồ.`,
         h('div', { class: 'movers-cols' },
           h('div', {}, h('h3', {}, h('span', { class: 'delta up' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '▲'), 'Đang tăng')), movers(r, 'up')),
           h('div', {}, h('h3', {}, h('span', { class: 'delta down' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '▼'), 'Đang giảm')), movers(r, 'down')))),
@@ -241,7 +288,8 @@ function render(r: Result, fileName: string) {
 function heroCard(r: Result) {
   const t = r.totals;
   const lo = Math.floor(t.low), hi = Math.ceil(t.high), f = t.forecastTotal;
-  const last = r.horizon === 7 ? t.last7Total : null;
+  const b = base(r, t.history, f);
+  const last = b.same ? b.before : null;
   const max = Math.max(hi, last ?? 0, 1) * 1.08;
   const at = (v: number) => `${((v / max) * 100).toFixed(2)}%`;
   const scale = h('div', { class: 'range', role: 'img', 'aria-label': `Dự báo ${num(f)} sản phẩm, thường trong khoảng ${num(lo)} đến ${num(hi)}${last != null ? `, 7 ngày gần nhất bán ${num(last)}` : ''}` },
@@ -257,11 +305,11 @@ function heroCard(r: Result) {
   const legend = h('div', { class: 'range-legend' },
     h('span', {}, h('i', { class: 'k-band' }), `Khoảng thường gặp ${num(lo)}–${num(hi)}`),
     h('span', {}, h('i', { class: 'k-mark' }), `Dự báo ${num(f)}`),
-    last != null ? h('span', {}, h('i', { class: 'k-last' }), `7 ngày gần nhất ${num(last)}`) : null);
+    last != null ? h('span', {}, h('i', { class: 'k-last' }), `${b.label} ${num(last)}`) : null);
   return h('section', { class: 'card hero' },
-    h('div', { class: 'eyebrow' }, `Dự báo bán ${period(r)}`),
+    h('div', { class: 'eyebrow' }, `Dự báo bán ${period(r)}${r.horizon !== 7 ? ` · ${num(r.horizon)} ngày` : ''}`),
     h('div', { class: 'hero-value' }, num(f), h('span', { class: 'unit' }, 'sản phẩm')),
-    h('div', { class: 'hero-delta' }, delta(per7(r, f), t.last7Total), h('span', { class: 'hint' }, ` so với 7 ngày gần nhất (${num(t.last7Total)} sp)${r.horizon !== 7 ? ', quy về 7 ngày' : ''}`)),
+    h('div', { class: 'hero-delta' }, delta(b.now, b.before), h('span', { class: 'hint' }, ` so với ${b.label} (${num(b.before)} sp)`)),
     scale, legend);
 }
 
@@ -296,12 +344,12 @@ function kpiGrid(r: Result) {
   const wk = weeks(t.history, r.historyDates).map((w) => w.total);
   const stock = sumOf(r.series.map((x) => x.stock80));
   const active = r.series.filter((x) => !x.dormant).length;
-  const growing = r.series.filter((x) => !x.dormant && per7(r, x.forecastTotal) > x.last7Total * 1.1 && x.last7Total > 0).length;
+  const growing = r.series.filter((x) => { const b = base(r, x.history, x.forecastTotal); return !x.dormant && b.before > 0 && b.now > b.before * 1.1; }).length;
   const cov = r.backtest.stockCoverage;
   return h('div', { class: 'kpis' },
     kpi('7 ngày gần nhất', `${num(t.last7Total)} sp`, h('div', { class: 'kpi-foot' }, delta(t.last7Total, t.prev7Total), h('span', { class: 'hint' }, ` so với 7 ngày trước (${num(t.prev7Total)})`)), sparkline(wk, per7(r, t.forecastTotal))),
     kpi('Nên chuẩn bị', `${num(stock)} sp`, h('p', { class: 'hint' }, cov != null ? `Cộng mức đủ hàng 8/10 lần của từng ${levelLabel(r)}. Khi thử lại, đủ hàng ${pct(cov)} số lần.` : `Cộng mức đủ hàng 8/10 lần của từng ${levelLabel(r)}.`), cov != null ? meter(cov, 'Tỷ lệ đủ hàng khi thử lại') : null),
-    kpi('Độ chính xác', score ? `±${pct(score.weeklyWape)}` : '—', h('p', { class: 'hint' }, score ? `Sai lệch trung bình mỗi ${levelLabel(r)} mỗi tuần. Cả shop: ±${pct(score.totalError)}.` : 'Chưa đủ dữ liệu để thử lại.'), score ? meter(1 - Math.min(1, score.totalError), 'Độ chính xác tổng shop') : null),
+    kpi('Độ chính xác', score ? `±${pct(score.weeklyWape)}` : '—', h('p', { class: 'hint' }, score ? `Sai lệch trung bình mỗi ${levelLabel(r)} khi thử dự báo ${num(r.backtest.days)} ngày. Cả shop: ±${pct(score.totalError)}.` : 'Chưa đủ dữ liệu để thử lại.'), score ? meter(1 - Math.min(1, score.totalError), 'Độ chính xác tổng shop') : null),
     kpi(`${levelLabel(r)[0].toUpperCase()}${levelLabel(r).slice(1)} đang bán`, num(active), h('p', { class: 'hint' }, `${num(growing)} ${levelLabel(r)} dự báo tăng trên 10% · ${num(r.series.length - active)} không bán 8 tuần qua`)),
   );
 }
@@ -330,7 +378,7 @@ function axes(svg: SVGSVGElement, ticks: number[], L: number, R: number, y: (v: 
 }
 
 function weeklyChart(r: Result) {
-  const hist = weeks(r.totals.history, r.historyDates).map((w) => ({ ...w, kind: 'hist' as const, days: 7 }));
+  const hist = weeks(r.totals.history, r.historyDates).slice(-12).map((w) => ({ ...w, kind: 'hist' as const, days: 7 }));
   const fc: { start: string; total: number; kind: 'fc'; days: number }[] = [];
   for (let i = 0; i < r.forecastDates.length; i += 7) {
     const seg = r.totals.forecast.slice(i, i + 7);
@@ -350,10 +398,11 @@ function weeklyChart(r: Result) {
     const x = L + i * slot + (slot - bw) / 2;
     const g = s('g', { tabindex: 0, class: 'mark' });
     g.append(s('rect', { x: L + i * slot, y: T, width: slot, height: H - T - B, fill: 'transparent' }));
-    g.append(s('path', { d: roundedBar(x, y(b.total), bw, y(0) - y(b.total)), fill: b.kind === 'fc' ? 'var(--series-2)' : 'var(--series-1)', class: b.kind === 'fc' ? 'fc-bar' : '' }));
-    const showLabel = b.kind === 'fc' || i === hist.length - 1;
+    g.append(s('path', { d: roundedBar(x, y(b.total), bw, y(0) - y(b.total)), fill: b.kind === 'fc' ? (b.days < 7 ? 'var(--series-2-soft)' : 'var(--series-2)') : 'var(--series-1)' }));
+    const showLabel = i === hist.length || i === hist.length - 1 || (b.kind === 'fc' && fc.length <= 4);
     if (showLabel) svg.append(s('text', { x: x + bw / 2, y: y(b.total) - 6, 'text-anchor': 'middle', class: 'val' }, num(b.total)));
-    if (i % 2 === (bars.length - 1) % 2 || b.kind === 'fc') svg.append(s('text', { x: x + bw / 2, y: H - 9, 'text-anchor': 'middle', class: 'tick' }, dm(b.start)));
+    const every = Math.max(1, Math.ceil(bars.length / 10));
+    if ((i - hist.length) % every === 0 || (i === bars.length - 1 && b.days < 7)) svg.append(s('text', { x: x + bw / 2, y: H - 9, 'text-anchor': 'middle', class: 'tick' }, b.days < 7 ? `${b.days} ngày` : dm(b.start)));
     hoverable(g, () => [h('strong', {}, `${b.kind === 'fc' ? 'Dự báo' : 'Tuần'} ${dm(b.start)}${b.days < 7 ? ` (${b.days} ngày)` : ''}`), h('br'), `${num(b.total)} sp`, ...(b.kind === 'fc' && b.days === 7 && prev ? [h('br'), `so với tuần gần nhất: ${change(b.total, prev)}`] : [])]);
     svg.append(g);
   });
@@ -361,7 +410,10 @@ function weeklyChart(r: Result) {
   const sx = L + hist.length * slot;
   svg.append(s('line', { x1: sx, x2: sx, y1: T - 14, y2: H - B, stroke: 'var(--viz-axis)', 'stroke-dasharray': '3 3', 'stroke-width': 1 }));
   svg.append(s('text', { x: sx + 4, y: T - 6, class: 'tick' }, 'Dự báo →'));
-  return h('div', { class: 'chart wide' }, svg);
+  const partial = fc.length && fc[fc.length - 1].days < 7 ? fc[fc.length - 1].days : 0;
+  return h('div', {}, h('div', { class: 'chart wide' }, svg),
+    partial ? h('p', { class: 'hint' }, `Cột cam nhạt cuối cùng chỉ gồm ${partial} ngày cuối của khoảng dự báo.`) : null,
+    gapDays(r) > 0 ? h('p', { class: 'hint' }, `Khoảng dự báo bắt đầu ${gapDays(r)} ngày sau ngày cuối có dữ liệu.`) : null);
 }
 
 function weekdayChart(r: Result) {
@@ -419,7 +471,7 @@ function topList(r: Result) {
       h('span', { class: 'top-main' },
         h('span', { class: 'top-line' }, h('span', { class: 'top-name' }, x.name || x.key), h('span', { class: 'top-val' }, num(x.forecastTotal))),
         h('span', { class: 'top-track' }, bar),
-        h('span', { class: 'top-sub' }, h('span', { class: 'mono' }, x.key), delta(per7(r, x.forecastTotal), x.last7Total), h('span', {}, `chuẩn bị ${num(x.stock80)}`))));
+        h('span', { class: 'top-sub' }, h('span', { class: 'mono' }, x.key), (() => { const b = base(r, x.history, x.forecastTotal); return delta(b.now, b.before); })(), h('span', {}, `chuẩn bị ${num(x.stock80)}`))));
     btn.addEventListener('click', () => pick(selected === x.key ? null : x.key));
     list.append(h('li', {}, btn));
   });
@@ -428,18 +480,19 @@ function topList(r: Result) {
 
 function movers(r: Result, dir: 'up' | 'down') {
   const rows = r.series
-    .filter((x) => !x.dormant && (x.last7Total >= 3 || x.forecastTotal >= 3))
-    .map((x) => ({ x, d: per7(r, x.forecastTotal) - x.last7Total }))
+    .filter((x) => !x.dormant && (x.last7Total >= 3 || per7(r, x.forecastTotal) >= 3))
+    .map((x) => ({ x, b: base(r, x.history, x.forecastTotal) }))
+    .map(({ x, b }) => ({ x, b, d: b.now - b.before }))
     .filter((m) => (dir === 'up' ? m.d >= 1 : m.d <= -1))
     .sort((a, b) => (dir === 'up' ? b.d - a.d : a.d - b.d))
     .slice(0, 5);
   if (!rows.length) return h('p', { class: 'hint' }, dir === 'up' ? 'Không có sản phẩm nào dự báo tăng rõ.' : 'Không có sản phẩm nào dự báo giảm rõ.');
   const ul = h('ul', { class: 'movers' });
-  for (const { x, d } of rows) {
+  for (const { x, b: bb, d } of rows) {
     const b = h('button', { type: 'button', class: 'mover' },
       h('span', { class: 'mover-name' }, h('span', {}, x.name || x.key), h('span', { class: 'hint mono' }, x.key)),
-      h('span', { class: 'mover-val' }, h('strong', {}, `${d > 0 ? '+' : ''}${num(d)} sp`), delta(per7(r, x.forecastTotal), x.last7Total)),
-      h('span', { class: 'hint mover-from' }, `${num(x.last7Total)} → ${num(per7(r, x.forecastTotal))}`));
+      h('span', { class: 'mover-val' }, h('strong', {}, `${d > 0 ? '+' : ''}${num(d)} sp`), delta(bb.now, bb.before)),
+      h('span', { class: 'hint mover-from' }, `${num(bb.before)} → ${num(bb.now)}`));
     b.addEventListener('click', () => pick(x.key));
     ul.append(h('li', {}, b));
   }
@@ -478,8 +531,10 @@ function renderChart() {
   const total = focus ? focus.forecastTotal : r.totals.forecastTotal;
   const lowR = total ? (focus ? focus.low : r.totals.low) / total : 1;
   const highR = total ? (focus ? focus.high : r.totals.high) / total : 1;
-  const dates = [...hDates, ...r.forecastDates];
-  const nH = hDates.length;
+  const gap = gapDays(r);
+  const gapDates = Array.from({ length: gap }, (_, i) => addDays(r.dataEnd, i + 1));
+  const dates = [...hDates, ...gapDates, ...r.forecastDates];
+  const nH = hDates.length + gap; // index where the forecast starts
   const W = 760, H = 330, L = 40, R = W - 10, T = 14, B = 28;
   const vals = [...hist, ...fc.map((v) => v * highR)].filter((v) => v != null && isFinite(v));
   const ticks = niceTicks(Math.max(1, ...vals));
@@ -497,7 +552,7 @@ function renderChart() {
   const path = (pts: [number, number][]) => pts.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   const hp: [number, number][] = [];
   hist.forEach((v, i) => { if (v != null && isFinite(v)) hp.push([i, v]); });
-  const fp: [number, number][] = hp.length ? [hp[hp.length - 1]] : [];
+  const fp: [number, number][] = hp.length && !gap ? [hp[hp.length - 1]] : [];
   fc.forEach((v, i) => fp.push([nH + i, v]));
   // soft area under history
   if (hp.length > 1) svg.append(s('path', { d: `${path(hp)}L${x(hp[hp.length - 1][0])},${y(0)}L${x(hp[0][0])},${y(0)}Z`, fill: 'var(--area)' }));
@@ -511,8 +566,8 @@ function renderChart() {
     const px = ((e.clientX - rect.left) / rect.width) * W;
     const i = Math.max(0, Math.min(dates.length - 1, Math.round(((px - L) / (R - L)) * (dates.length - 1))));
     const isF = i >= nH;
-    const v = isF ? fc[i - nH] : hist[i];
-    if (v == null || !isFinite(v)) { hideTip(); return; }
+    const v = isF ? fc[i - nH] : i < hist.length ? hist[i] : null;
+    if (v == null || !isFinite(v)) { hideTip(); guide.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); return; }
     guide.setAttribute('x1', String(x(i))); guide.setAttribute('x2', String(x(i))); guide.setAttribute('visibility', 'visible');
     dot.setAttribute('cx', String(x(i))); dot.setAttribute('cy', String(y(v)));
     dot.setAttribute('stroke', isF ? 'var(--series-2)' : 'var(--series-1)'); dot.setAttribute('visibility', 'visible');
@@ -537,6 +592,17 @@ function scrollWideToEnd() {
 }
 
 // ---------- table ----------
+/** Forecast columns: one per day up to 14 days, otherwise one per 7-day block. */
+function fcCols(r: Result): { label: string; idx: number[] }[] {
+  const d = r.forecastDates;
+  if (d.length <= 14) return d.map((x, i) => ({ label: dayHead(x), idx: [i] }));
+  const out: { label: string; idx: number[] }[] = [];
+  for (let i = 0; i < d.length; i += 7) {
+    const idx = Array.from({ length: Math.min(7, d.length - i) }, (_, k) => i + k);
+    out.push({ label: `${dm(d[i])}–${dm(d[idx[idx.length - 1]])}`, idx });
+  }
+  return out;
+}
 function visibleRows(r: Result): Series[] {
   const q = query.trim().toLowerCase();
   return r.series.filter((x) => (showDormant || !x.dormant) && (!q || x.key.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)));
@@ -556,13 +622,13 @@ function renderTable() {
         return h('label', {}, cb, `Hiện ${dormantCount} ${levelLabel(r)} không bán 8 tuần qua`);
       })()
     : null;
-  const head = ['Mã', 'Tên', '8 tuần qua', '7 ngày gần nhất', 'Dự báo', 'Khoảng', 'Nên chuẩn bị', 'Thay đổi', ...r.forecastDates.map(dayHead)];
+  const head = ['Mã', 'Tên', '8 tuần qua', `Đã bán ${base(r, r.totals.history, 0).label.replace(' (quy về 7 ngày)', '')}`, 'Dự báo', 'Khoảng', 'Nên chuẩn bị', 'Thay đổi', ...fcCols(r).map((c) => c.label)];
   const table = h('table', {},
     h('caption', { class: 'sr' }, `Bảng dự báo theo ${levelLabel(r)}`),
     h('thead', {}, h('tr', {}, ...head.map((c) => h('th', { scope: 'col' }, c)))),
     h('tbody', { id: 'tbody' }), h('tfoot', { id: 'tfoot' }));
   card.replaceChildren(
-    h('div', { class: 'card-head' }, h('div', {}, h('h2', {}, `Chi tiết theo ${levelLabel(r)}`), h('p', { class: 'hint' }, `${period(r)} · bấm một dòng để xem biểu đồ`)), h('div', { class: 'toolbar' }, toggle, search)),
+    h('div', { class: 'card-head' }, h('div', {}, h('h2', {}, `Chi tiết theo ${levelLabel(r)}`), h('p', { class: 'hint' }, `${period(r)}${r.horizon > 14 ? ' · cột cuối là tổng từng tuần' : ''} · bấm một dòng để xem biểu đồ`)), h('div', { class: 'toolbar' }, toggle, search)),
     h('div', { class: 'table-wrap' }, table),
   );
   renderBody();
@@ -572,45 +638,50 @@ function renderBody() {
   const r = current;
   if (!r) return;
   const rows = visibleRows(r);
+  const cols = fcCols(r);
   const tbody = $('tbody');
   const frag = document.createDocumentFragment();
   for (const x of rows) {
     const active = x.key === selected;
     const wk = weeks(x.history, r.historyDates).slice(-8).map((w) => w.total);
+    const b = base(r, x.history, x.forecastTotal);
     const tr = h('tr', { 'aria-selected': active ? 'true' : 'false', tabindex: 0 },
       h('td', { class: 'key' }, x.key),
       h('td', { class: 'name' }, x.name, x.lowData ? h('span', { class: 'badge' }, 'Ít dữ liệu') : null, x.dormant ? h('span', { class: 'badge' }, 'Không bán 8 tuần') : null),
       h('td', { class: 'sparkcell' }, wk.length > 1 ? sparkline(wk, per7(r, x.forecastTotal)) : null),
-      h('td', {}, num(x.last7Total)),
+      h('td', {}, num(b.before)),
       h('td', { class: 'strong' }, num(x.forecastTotal)),
       h('td', { class: 'dim' }, `${num(Math.floor(x.low))}–${num(Math.ceil(x.high))}`),
       h('td', { class: 'strong' }, num(x.stock80)),
-      h('td', {}, delta(per7(r, x.forecastTotal), x.last7Total)),
-      ...x.forecast.map((v) => h('td', { class: 'dim' }, num(v, 1))));
+      h('td', {}, delta(b.now, b.before)),
+      ...cols.map((c) => h('td', { class: 'dim' }, num(sumOf(c.idx.map((k) => x.forecast[k])), c.idx.length > 1 ? 0 : 1))));
     tr.addEventListener('click', () => pick(active ? null : x.key));
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(active ? null : x.key); } });
     frag.append(tr);
   }
-  if (!rows.length) frag.append(h('tr', {}, h('td', { colspan: 8 + r.forecastDates.length, class: 'dim' }, 'Không có sản phẩm khớp.')));
+  if (!rows.length) frag.append(h('tr', {}, h('td', { colspan: 8 + cols.length, class: 'dim' }, 'Không có sản phẩm khớp.')));
   tbody.replaceChildren(frag);
   const sum = (f: (x: Series) => number) => rows.reduce((n, x) => n + f(x), 0);
-  const fcDays = r.forecastDates.map((_, i) => sum((x) => x.forecast[i]));
+  const fcDays = cols.map((c) => sum((x) => sumOf(c.idx.map((k) => x.forecast[k]))));
   $('tfoot').replaceChildren(h('tr', {},
     h('td', {}, 'Tổng'),
     h('td', {}, rows.length === r.series.length ? `${r.seriesCount} ${levelLabel(r)}` : `${rows.length}/${r.seriesCount} ${levelLabel(r)} đang hiện`),
     h('td', {}, ''),
-    h('td', {}, num(sum((x) => x.last7Total))),
+    h('td', {}, num(sum((x) => base(r, x.history, 0).before))),
     h('td', {}, num(sum((x) => x.forecastTotal))),
     h('td', {}, ''),
     h('td', {}, num(sum((x) => x.stock80))),
-    h('td', {}, change(per7(r, sum((x) => x.forecastTotal)), sum((x) => x.last7Total))),
-    ...fcDays.map((v) => h('td', {}, num(v, 1)))));
+    h('td', {}, (() => { const now = sum((x) => base(r, x.history, x.forecastTotal).now), before = sum((x) => base(r, x.history, 0).before); return change(now, before); })()),
+    ...fcDays.map((v) => h('td', {}, num(v, cols[0]?.idx.length > 1 ? 0 : 1)))));
 }
 
 function exportXlsx(r: Result) {
-  const head: Cell[] = ['Mã', 'Tên sản phẩm', `Đã bán 7 ngày gần nhất (${dm(r.historyDates[r.historyDates.length - 7] ?? r.dataStart)}–${dm(r.dataEnd)})`, `Dự báo tổng (${period(r)})`, 'Dự báo làm tròn', 'Thấp (10%)', 'Cao (90%)', 'Nên chuẩn bị (đủ 8/10 lần)', 'Thay đổi', ...r.forecastDates.map(dayHead), 'Ít dữ liệu'];
-  const body: Cell[][] = r.series.map((x) => [x.key, x.name, x.last7Total, Math.round(x.forecastTotal * 10) / 10, Math.round(x.forecastTotal), Math.floor(x.low), Math.ceil(x.high), x.stock80, change(x.forecastTotal, x.last7Total), ...x.forecast.map((v) => Math.round(v * 10) / 10), x.lowData ? 'Có' : '']);
+  const bl = base(r, r.totals.history, 0);
+  const n = bl.same ? r.horizon : 7;
+  const head: Cell[] = ['Mã', 'Tên sản phẩm', `Đã bán ${n} ngày gần nhất (${dm(r.historyDates[r.historyDates.length - n] ?? r.dataStart)}–${dm(r.dataEnd)})`, `Dự báo tổng (${period(r)})`, 'Dự báo làm tròn', 'Thấp (10%)', 'Cao (90%)', 'Nên chuẩn bị (đủ 8/10 lần)', 'Thay đổi', ...r.forecastDates.map(dayHead), 'Ít dữ liệu'];
+  const body: Cell[][] = r.series.map((x) => { const b = base(r, x.history, x.forecastTotal); return [x.key, x.name, b.before, Math.round(x.forecastTotal * 10) / 10, Math.round(x.forecastTotal), Math.floor(x.low), Math.ceil(x.high), x.stock80, change(b.now, b.before), ...x.forecast.map((v) => Math.round(v * 10) / 10), x.lowData ? 'Có' : '']; });
   const t = r.totals;
-  const total: Cell[] = ['TỔNG', `${r.seriesCount} ${levelLabel(r)}`, t.last7Total, t.forecastTotal, Math.round(t.forecastTotal), Math.floor(t.low), Math.ceil(t.high), r.series.reduce((n, x) => n + x.stock80, 0), change(t.forecastTotal, t.last7Total), ...t.forecast.map((v) => Math.round(v * 10) / 10), ''];
+  const bt = base(r, t.history, t.forecastTotal);
+  const total: Cell[] = ['TỔNG', `${r.seriesCount} ${levelLabel(r)}`, bt.before, t.forecastTotal, Math.round(t.forecastTotal), Math.floor(t.low), Math.ceil(t.high), r.series.reduce((n, x) => n + x.stock80, 0), change(bt.now, bt.before), ...t.forecast.map((v) => Math.round(v * 10) / 10), ''];
   downloadXlsx(`du-bao-ban-hang-${r.forecastDates[0]}.xlsx`, [head, ...body, total], 'Dự báo', [16, 36, 18, 18, 12, 10, 10, 16, 10, ...r.forecastDates.map(() => 10), 10]);
 }

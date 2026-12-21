@@ -89,3 +89,44 @@ describe('numerics', () => {
     expect(quantile([1, 2, 3, 4], 0.1)).toBeCloseTo(1.3);
   });
 });
+
+describe('longer horizons and custom windows', () => {
+  const rows = readCsv(csv);
+  const base = run(rows, { horizon: 7 });
+  const day = (iso: string, plus: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + plus * 86_400_000).toISOString().slice(0, 10);
+
+  it('forecasts 15, 30 and 60 days with a backtest of the same length', () => {
+    for (const horizon of [15, 30, 60]) {
+      const r = run(rows, { horizon, level: 'sku' });
+      expect(r.forecastDates).toHaveLength(horizon);
+      expect(r.forecastDates[0]).toBe(day(r.dataEnd, 1));
+      expect(r.backtest.days).toBe(horizon);
+      expect(r.backtest.windows).toBeGreaterThan(5);
+      const sum = r.totals.forecast.reduce((n, v) => n + v, 0);
+      expect(r.totals.forecastTotal).toBeCloseTo(sum, 0);
+      expect(r.totals.low).toBeLessThanOrEqual(r.totals.forecastTotal);
+      expect(r.totals.high).toBeGreaterThanOrEqual(r.totals.forecastTotal);
+      // roughly proportional to the 7-day forecast (flat weekly level)
+      expect(r.totals.forecastTotal / base.totals.forecastTotal).toBeGreaterThan((horizon / 7) * 0.8);
+      expect(r.totals.forecastTotal / base.totals.forecastTotal).toBeLessThan((horizon / 7) * 1.2);
+    }
+  });
+
+  it('forecasts a custom window that starts later', () => {
+    const startDate = day(base.dataEnd, 10), endDate = day(base.dataEnd, 23);
+    const r = run(rows, { startDate, endDate });
+    expect(r.horizon).toBe(14);
+    expect(r.forecastDates[0]).toBe(startDate);
+    expect(r.forecastDates.at(-1)).toBe(endDate);
+    expect(r.backtest.days).toBe(14);
+    // the backtest window ends no later than the data
+    expect(r.backtest.to <= r.dataEnd).toBe(true);
+  });
+
+  it('rejects windows that start inside the data or reach too far', () => {
+    expect(() => run(rows, { startDate: base.dataEnd, endDate: day(base.dataEnd, 5) })).toThrow(/sau ngày cuối có dữ liệu/);
+    expect(() => run(rows, { startDate: day(base.dataEnd, 5), endDate: day(base.dataEnd, 2) })).toThrow(/Ngày kết thúc/);
+    expect(() => run(rows, { startDate: day(base.dataEnd, 100), endDate: day(base.dataEnd, 130) })).toThrow(/tối đa 120 ngày/);
+    expect(() => run(rows, { horizon: 93 })).toThrow(/1 đến 92/);
+  });
+});

@@ -35,6 +35,22 @@
             <p id="file-err" class="err" role="alert"></p>
           </div>
           <div class="grid">
+            <fieldset class="field period">
+              <legend>Dự báo cho</legend>
+              <div class="seg" role="radiogroup" aria-label="Khoảng thời gian dự báo">
+                <label><input type="radio" name="period" value="7" checked /><span>7 ngày tới</span></label>
+                <label><input type="radio" name="period" value="15" /><span>15 ngày tới</span></label>
+                <label><input type="radio" name="period" value="30" /><span>1 tháng tới</span></label>
+                <label><input type="radio" name="period" value="60" /><span>2 tháng tới</span></label>
+                <label><input type="radio" name="period" value="custom" /><span>Tự chọn</span></label>
+              </div>
+              <div id="custom" class="custom" hidden>
+                <label>Từ ngày <input id="startDate" type="date" aria-describedby="period-err" /></label>
+                <label>Đến ngày <input id="endDate" type="date" aria-describedby="period-err" /></label>
+              </div>
+              <p id="period-hint" class="hint">Tính từ ngày sau ngày cuối cùng có trong file.</p>
+              <p id="period-err" class="err" role="alert"></p>
+            </fieldset>
             <div class="field">
               <label for="level">Dự báo theo</label>
               <select id="level" name="level">
@@ -42,11 +58,6 @@
                 <option value="sku">Từng mã màu / size</option>
               </select>
               <p class="hint">Mẫu = phần mã trước dấu “-”, ví dụ 169-XANHWASH-L thuộc mẫu 169.</p>
-            </div>
-            <div class="field">
-              <label for="horizon">Số ngày dự báo</label>
-              <input id="horizon" name="horizon" type="number" min="1" max="28" value="7" inputmode="numeric" aria-describedby="horizon-err" />
-              <p id="horizon-err" class="err" role="alert"></p>
             </div>
             <div class="field">
               <label for="maxUnits">Bỏ đơn sỉ / bất thường trên (sp/đơn)</label>
