@@ -1,5 +1,6 @@
 import type { Options, Result, Series } from './forecast';
 import { downloadXlsx, type Cell } from './xlsx-write';
+import { EVENT_LABELS, type EventSpec, type EventType } from './events';
 
 const MAX_FILE_MB = 60;
 const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -112,6 +113,87 @@ function onPeriod() {
 form.querySelectorAll('input[name="period"]').forEach((el) => el.addEventListener('change', onPeriod));
 for (const el of [startInput, endInput]) el.addEventListener('change', () => readPeriod());
 
+// ---- event calendar editor (kept in this browser's localStorage) ----
+interface EventRow { type: EventType; name: string; from: string; to: string; keys: string; pct: string }
+const EV_STORE = 'dubao-hang-ban.events.v1';
+let evRows: EventRow[] = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(EV_STORE) ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && x.type in EVENT_LABELS).slice(0, 100).map((x) => ({ type: x.type, name: String(x.name ?? '').slice(0, 80), from: String(x.from ?? ''), to: String(x.to ?? ''), keys: String(x.keys ?? '').slice(0, 200), pct: String(x.pct ?? '') })) : [];
+  } catch { return []; }
+})();
+const saveEvents = () => { try { localStorage.setItem(EV_STORE, JSON.stringify(evRows)); } catch { /* storage full or blocked: keep in memory */ } };
+const evBox = $('events');
+
+function renderEvents() {
+  $('clear-events').hidden = evRows.length === 0;
+  evBox.replaceChildren(...evRows.map((row, i) => {
+    const typeSel = h('select', { 'aria-label': `Loại sự kiện ${i + 1}` }, ...(Object.entries(EVENT_LABELS) as [EventType, string][]).map(([v, l]) => h('option', { value: v, selected: v === row.type }, l)));
+    const name = h('input', { type: 'text', maxlength: 80, placeholder: 'Tên (ví dụ Sale 12.12)', value: row.name, 'aria-label': `Tên sự kiện ${i + 1}` });
+    const from = h('input', { type: 'date', value: row.from, 'aria-label': `Sự kiện ${i + 1} từ ngày` });
+    const to = h('input', { type: 'date', value: row.to, 'aria-label': `Sự kiện ${i + 1} đến ngày` });
+    const keys = h('input', { type: 'text', maxlength: 200, placeholder: 'Tất cả sản phẩm', value: row.keys, 'aria-label': `Sự kiện ${i + 1} áp dụng cho mã mẫu` });
+    const pct = h('input', { type: 'number', min: -100, max: 1000, step: 1, inputmode: 'decimal', placeholder: row.type === 'stockout' ? '−100' : 'Tự học', value: row.type === 'stockout' ? '' : row.pct, disabled: row.type === 'stockout', 'aria-label': `Sự kiện ${i + 1} mức ảnh hưởng dự kiến, phần trăm` });
+    const del = h('button', { type: 'button', class: 'btn ghost small-btn del', 'aria-label': `Xoá sự kiện ${i + 1}` }, '✕');
+    const sync = () => {
+      evRows[i] = { type: typeSel.value as EventType, name: name.value, from: from.value, to: to.value, keys: keys.value, pct: pct.value };
+      saveEvents();
+    };
+    for (const el of [name, from, to, keys, pct]) el.addEventListener('input', sync);
+    typeSel.addEventListener('change', () => { sync(); renderEvents(); });
+    del.addEventListener('click', () => { evRows.splice(i, 1); saveEvents(); renderEvents(); });
+    return h('div', { class: 'ev-row', 'data-i': i },
+      h('label', { class: 'ev-type' }, h('span', {}, 'Loại'), typeSel),
+      h('label', { class: 'ev-name' }, h('span', {}, 'Tên'), name),
+      h('label', {}, h('span', {}, 'Từ ngày'), from),
+      h('label', {}, h('span', {}, 'Đến ngày'), to),
+      h('label', { class: 'ev-keys' }, h('span', {}, 'Áp dụng cho mã mẫu'), keys),
+      h('label', { class: 'ev-pct' }, h('span', {}, 'Ảnh hưởng %'), pct),
+      del);
+  }));
+}
+$('add-event').addEventListener('click', () => {
+  const last = evRows[evRows.length - 1];
+  evRows.push({ type: last?.type ?? 'promo', name: '', from: '', to: '', keys: '', pct: '' });
+  saveEvents();
+  renderEvents();
+  (evBox.lastElementChild?.querySelector('input[type="date"]') as HTMLInputElement | null)?.focus();
+});
+$('clear-events').addEventListener('click', () => {
+  if (!confirm('Xoá toàn bộ lịch sự kiện đã nhập?')) return;
+  evRows = [];
+  saveEvents();
+  renderEvents();
+});
+renderEvents();
+
+/** Validates the calendar; returns the events or null after showing an error. */
+function readEvents(): EventSpec[] | null {
+  evBox.querySelectorAll('.ev-row').forEach((el) => el.classList.remove('bad'));
+  const out: EventSpec[] = [];
+  for (const [i, r] of evRows.entries()) {
+    const fail = (msg: string) => {
+      setErr('events-err', `Sự kiện ${i + 1}: ${msg}`);
+      evBox.querySelector(`[data-i="${i}"]`)?.classList.add('bad');
+      return null;
+    };
+    if (!r.from || !r.to) return fail('hãy chọn đủ ngày bắt đầu và kết thúc.');
+    if (daysBetween(r.from, r.to) < 0) return fail('ngày kết thúc phải sau ngày bắt đầu.');
+    if (daysBetween(r.from, r.to) > 366) return fail('dài tối đa 1 năm.');
+    const keys = r.keys.split(/[,;\s]+/).map((k) => k.trim()).filter(Boolean);
+    if (keys.some((k) => !/^[\p{L}\p{N}_.]{1,40}$/u.test(k))) return fail('mã mẫu chỉ gồm chữ, số, cách nhau bằng dấu phẩy (ví dụ 169, 190).');
+    let effect: number | null = null;
+    if (r.type !== 'stockout' && r.pct.trim() !== '') {
+      const v = Number(r.pct);
+      if (!Number.isFinite(v) || v < -100 || v > 1000) return fail('mức ảnh hưởng phải từ -100 đến 1000 (%).');
+      effect = v / 100;
+    }
+    out.push({ type: r.type, from: r.from, to: r.to, name: r.name.trim() || undefined, keys: keys.length ? keys : undefined, effect });
+  }
+  setErr('events-err', '');
+  return out;
+}
+
 /** Returns the period options, or null after showing an error. */
 function readPeriod(): Pick<Options, 'horizon' | 'startDate' | 'endDate'> | null {
   const v = periodValue();
@@ -149,14 +231,16 @@ form.addEventListener('submit', async (e) => {
   const fileMsg = validateFile(file);
   setErr('file-err', fileMsg, fileInput);
   const periodOpts = readPeriod();
+  const events = readEvents();
   const maxUnits = readInt('maxUnits', 1, 100000, 'ngưỡng đơn sỉ');
-  if (fileMsg || periodOpts == null || maxUnits == null || !file) {
+  if (fileMsg || periodOpts == null || events == null || maxUnits == null || !file) {
     (form.querySelector('[aria-invalid="true"]') as HTMLElement | null)?.focus();
     return;
   }
   const options: Options = {
     level: $<HTMLSelectElement>('level').value === 'sku' ? 'sku' : 'model',
     ...periodOpts,
+    events,
     maxUnitsPerOrder: maxUnits,
     excludeZeroPrice: $<HTMLInputElement>('excludeZero').checked,
     subtractReturns: $<HTMLInputElement>('subtractReturns').checked,
@@ -278,6 +362,7 @@ function render(r: Result, fileName: string) {
           h('div', {}, h('h3', {}, h('span', { class: 'delta up' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '▲'), 'Đang tăng')), movers(r, 'up')),
           h('div', {}, h('h3', {}, h('span', { class: 'delta down' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '▼'), 'Đang giảm')), movers(r, 'down')))),
       methodCard(r)),
+    ...(r.events ? [eventsCard(r)] : []),
     h('section', { class: 'card', id: 'table-card' }),
   );
   renderChart();
@@ -349,7 +434,7 @@ function kpiGrid(r: Result) {
   return h('div', { class: 'kpis' },
     kpi('7 ngày gần nhất', `${num(t.last7Total)} sp`, h('div', { class: 'kpi-foot' }, delta(t.last7Total, t.prev7Total), h('span', { class: 'hint' }, ` so với 7 ngày trước (${num(t.prev7Total)})`)), sparkline(wk, per7(r, t.forecastTotal))),
     kpi('Nên chuẩn bị', `${num(stock)} sp`, h('p', { class: 'hint' }, cov != null ? `Cộng mức đủ hàng 8/10 lần của từng ${levelLabel(r)}. Khi thử lại, đủ hàng ${pct(cov)} số lần.` : `Cộng mức đủ hàng 8/10 lần của từng ${levelLabel(r)}.`), cov != null ? meter(cov, 'Tỷ lệ đủ hàng khi thử lại') : null),
-    kpi('Độ chính xác', score ? `±${pct(score.weeklyWape)}` : '—', h('p', { class: 'hint' }, score ? `Sai lệch trung bình mỗi ${levelLabel(r)} khi thử dự báo ${num(r.backtest.days)} ngày. Cả shop: ±${pct(score.totalError)}.` : 'Chưa đủ dữ liệu để thử lại.'), score ? meter(1 - Math.min(1, score.totalError), 'Độ chính xác tổng shop') : null),
+    kpi('Độ chính xác', score ? `±${pct(score.weeklyWape)}` : '—', h('p', { class: 'hint' }, score ? `Sai lệch trung bình mỗi ${levelLabel(r)} khi thử dự báo ${num(r.backtest.days)} ngày. Cả shop: ±${pct(score.totalError)}.${r.events?.scoreWithout ? ` Nếu không dùng lịch sự kiện: ±${pct(r.events.scoreWithout.weeklyWape)}.` : ''}` : 'Chưa đủ dữ liệu để thử lại.'), score ? meter(1 - Math.min(1, score.totalError), 'Độ chính xác tổng shop') : null),
     kpi(`${levelLabel(r)[0].toUpperCase()}${levelLabel(r).slice(1)} đang bán`, num(active), h('p', { class: 'hint' }, `${num(growing)} ${levelLabel(r)} dự báo tăng trên 10% · ${num(r.series.length - active)} không bán 8 tuần qua`)),
   );
 }
@@ -518,6 +603,47 @@ function methodCard(r: Result) {
       h('p', { class: 'hint' }, 'Dữ liệu càng dài (từ 6 tháng trở lên) dự báo càng sát. Dịp lễ, khuyến mãi, hết hàng không có trong dữ liệu sẽ không được tính tới.')));
 }
 
+// ---------- event calendar card ----------
+function eventsCard(r: Result) {
+  const ev = r.events!;
+  const w = ev.scoreWith, wo = ev.scoreWithout;
+  const better = w && wo ? wo.weeklyWape - w.weeklyWape : 0;
+  const head = w && wo
+    ? h('div', { class: 'ev-compare' },
+        h('div', {}, h('div', { class: 'label' }, 'Khi dùng lịch'), h('div', { class: 'big' }, `±${pct(w.weeklyWape)}`)),
+        h('div', {}, h('div', { class: 'label' }, 'Không dùng lịch'), h('div', { class: 'big dim' }, `±${pct(wo.weeklyWape)}`)),
+        h('p', { class: 'hint' },
+          Math.abs(better) < 0.005
+            ? 'Lịch sự kiện gần như không thay đổi độ chính xác khi thử lại trên dữ liệu cũ.'
+            : better > 0
+              ? `Thử lại trên dữ liệu cũ, lịch sự kiện giúp sai lệch mỗi ${levelLabel(r)} giảm ${num(better * 100)} điểm % (cả shop: ±${pct(wo.totalError)} → ±${pct(w.totalError)}).`
+              : `Thử lại trên dữ liệu cũ, lịch sự kiện làm sai lệch tăng ${num(-better * 100)} điểm %. Hãy kiểm tra lại ngày và mã mẫu của các sự kiện.`))
+    : null;
+  const effect = (i: NonNullable<Result['events']>['items'][number]) => {
+    if (i.type === 'stockout') return i.futureDays ? 'Dự báo 0 sp trong những ngày này' : 'Đã bỏ khỏi mức bán bình thường';
+    const past = i.pastDays && i.normalUnits >= 5 ? `Đã bán ×${num(i.actualUnits / i.normalUnits, 1)} so với bình thường (${num(i.actualUnits)} / ${num(i.normalUnits)} sp)` : i.pastDays ? 'Đã bỏ khỏi mức bán bình thường' : '';
+    const fut = !i.futureDays ? '' : i.multiplier == null ? 'Chưa cộng vào dự báo (chưa có dữ liệu để học)' : `Dự báo ×${num(i.multiplier, 2)}${i.source === 'user' ? ' (theo % đã nhập)' : ' (học từ các đợt cùng loại)'}`;
+    return [past, fut].filter(Boolean).join(' · ');
+  };
+  const table = h('table', {},
+    h('caption', { class: 'sr' }, 'Các sự kiện đã dùng'),
+    h('thead', {}, h('tr', {}, ...['Loại', 'Tên', 'Thời gian', 'Áp dụng cho', 'Thuộc', 'Ảnh hưởng'].map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', {}, ...ev.items.map((i) => h('tr', { class: 'static' },
+      h('td', {}, h('span', { class: `ev-tag t-${i.type}` }, i.label)),
+      h('td', {}, i.name || '—'),
+      h('td', { class: 'dim' }, i.from === i.to ? dmy(i.from) : `${dmy(i.from)} – ${dmy(i.to)}`),
+      h('td', { class: 'dim' }, i.scope),
+      h('td', { class: 'dim' }, i.pastDays && i.futureDays ? 'Đã qua và sắp tới' : i.futureDays ? 'Sắp tới' : i.pastDays ? 'Đã qua' : 'Ngoài dữ liệu'),
+      h('td', {}, effect(i))))));
+  const learned = ev.types.filter((t) => t.type !== 'stockout' && t.ratio != null);
+  return h('section', { class: 'card events-card' },
+    h('div', { class: 'card-head' }, h('div', {}, h('h2', {}, 'Lịch sự kiện'), h('p', { class: 'hint' }, `${ev.items.length} sự kiện đã dùng cho lần dự báo này`))),
+    head,
+    learned.length ? h('div', { class: 'ev-learned' }, ...learned.map((t) => h('span', { class: 'delta' }, `${t.label}: bán ×${num(t.ratio!, 2)} so với ngày thường (học từ ${t.events} đợt)`))) : null,
+    ev.warnings.length ? h('ul', { class: 'ev-warn' }, ...ev.warnings.map((x) => h('li', {}, x))) : null,
+    h('div', { class: 'table-wrap' }, table));
+}
+
 // ---------- daily chart ----------
 function renderChart() {
   const r = current;
@@ -543,6 +669,15 @@ function renderChart() {
   const y = (v: number) => T + (H - T - B) * (1 - v / yMax);
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Biểu đồ số sản phẩm bán mỗi ngày${focus ? ` của ${focus.key}` : ''}: ${nH} ngày đã bán và ${fc.length} ngày dự báo` });
   axes(svg, ticks, L, R, y);
+  // event periods inside the visible range
+  const evShown = (r.events?.items ?? []).filter((e) => e.to >= dates[0] && e.from <= dates[dates.length - 1] && (!focus || e.scope === 'Tất cả sản phẩm' || e.scope.split(', ').includes((focus.group ?? focus.key).toUpperCase())));
+  for (const e of evShown) {
+    const a = Math.max(0, daysBetween(dates[0], e.from)), b = Math.min(dates.length - 1, daysBetween(dates[0], e.to));
+    const half = (R - L) / Math.max(1, dates.length - 1) / 2;
+    const rect = s('rect', { x: x(a) - half, y: T, width: x(b) - x(a) + 2 * half, height: H - T - B, fill: e.type === 'stockout' ? 'var(--event-out)' : 'var(--event)' });
+    rect.append(s('title', {}, `${e.label}${e.name ? ` · ${e.name}` : ''}: ${dm(e.from)} – ${dm(e.to)}`));
+    svg.append(rect);
+  }
   const every = Math.max(1, Math.ceil(dates.length / 8));
   dates.forEach((d, i) => { if ((dates.length - 1 - i) % every === 0) svg.append(s('text', { x: x(i), y: H - 8, 'text-anchor': 'middle', class: 'tick' }, dm(d))); });
   // range band for the forecast days (10%–90%)
@@ -580,7 +715,7 @@ function renderChart() {
     h('div', { class: 'card-head' },
       h('div', {}, h('h2', {}, focus ? `${focus.key} · ${focus.name}` : 'Bán mỗi ngày · cả shop'),
         h('p', { class: 'hint' }, focus ? `Dự báo ${num(focus.forecastTotal)} sp · nên chuẩn bị ${num(focus.stock80)} sp` : '4 tuần gần nhất và dự báo. Bấm một sản phẩm để xem riêng.')),
-      h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw1' }), 'Đã bán'), h('span', {}, h('i', { class: 'sw2' }), 'Dự báo'), h('span', {}, h('i', { class: 'swb' }), 'Khoảng 10–90%'), back)),
+      h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw1' }), 'Đã bán'), h('span', {}, h('i', { class: 'sw2' }), 'Dự báo'), h('span', {}, h('i', { class: 'swb' }), 'Khoảng 10–90%'), r.events ? h('span', {}, h('i', { class: 'swe' }), 'Sự kiện') : null, back)),
     h('div', { class: 'chart wide' }, svg),
   );
   scrollWideToEnd();

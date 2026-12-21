@@ -51,6 +51,21 @@
               <p id="period-hint" class="hint">Tính từ ngày sau ngày cuối cùng có trong file.</p>
               <p id="period-err" class="err" role="alert"></p>
             </fieldset>
+            <fieldset class="field events-field">
+              <legend>Lịch sự kiện <span class="opt">(không bắt buộc, giúp dự báo sát hơn)</span></legend>
+              <p class="hint">
+                Ghi lại các đợt khuyến mãi, lễ Tết, hàng mới về, hết hàng: cả <strong>đã qua</strong> (nằm trong thời gian của file) lẫn <strong>sắp tới</strong>.
+                Đợt đã qua giúp hệ thống bỏ những ngày bất thường khi tính mức bán bình thường và tự học mỗi loại làm bán tăng/giảm bao nhiêu.
+                Đợt sắp tới được cộng vào dự báo. Để trống ô % thì hệ thống tự dùng mức đã học từ các đợt cùng loại.
+                Lịch được lưu trên trình duyệt này để lần sau không phải nhập lại.
+              </p>
+              <div id="events" class="events"></div>
+              <div class="events-actions">
+                <button type="button" id="add-event" class="btn small-btn">+ Thêm sự kiện</button>
+                <button type="button" id="clear-events" class="btn ghost small-btn" hidden>Xoá hết</button>
+              </div>
+              <p id="events-err" class="err" role="alert"></p>
+            </fieldset>
             <div class="field">
               <label for="level">Dự báo theo</label>
               <select id="level" name="level">
@@ -92,8 +107,8 @@
             Nếu tuần vừa rồi bán tăng vọt, dự báo 1–2 tháng thường thấp hơn mức đó, vì dữ liệu cũ cho thấy các đợt tăng đột ngột ít khi kéo dài.
           </li>
           <li>
-            <strong>Hệ thống không biết những gì chưa có trong dữ liệu.</strong>
-            Tết, ngày lễ, khuyến mãi lớn, livestream, hàng mới về hay giai đoạn hết hàng đều không được tính tới. Với khoảng 1–2 tháng, hãy cộng hoặc trừ phần này theo kinh nghiệm.
+            <strong>Hãy ghi Lịch sự kiện để hệ thống biết lễ Tết, khuyến mãi, hàng mới về, hết hàng.</strong>
+            Nếu không ghi, hệ thống coi mọi ngày như nhau. Ghi cả các đợt đã qua để hệ thống tự học mức ảnh hưởng. Ô “Lịch sự kiện” trong kết quả cho biết sai lệch khi có và khi không có lịch. Những gì chưa từng xảy ra (ví dụ livestream lần đầu) thì hãy nhập % dự kiến.
           </li>
           <li>
             <strong>Dữ liệu càng dài, dự báo càng sát.</strong>

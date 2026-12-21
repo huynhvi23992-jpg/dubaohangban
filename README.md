@@ -55,7 +55,7 @@ Code chính: `services/ml/app/sales_forecast.py`, `apps/api/src/forecasts/`, `ap
 
 ### Bản web chạy trên trình duyệt (`apps/forecast-web`)
 
-Trang tĩnh dùng TypeScript thuần, không cần máy chủ. Trang có bộ đọc `.xlsx` và CSV riêng, chạy cùng thuật toán với dịch vụ ML (trừ Gradient Boosting, vì cách này chưa từng thắng trên dữ liệu thật). Trang cho chọn khoảng dự báo 7 ngày, 15 ngày, 1 tháng, 2 tháng, hoặc tự chọn ngày bắt đầu và kết thúc (dài tối đa 92 ngày, kết thúc không quá 120 ngày sau ngày cuối có dữ liệu). Mỗi khoảng được thử lại trên đúng độ dài và độ lùi đó, nên mức sai lệch hiển thị là của dự báo xa như vậy. Mọi tính toán chạy trong Web Worker. CSP chặn mọi kết nối mạng (`connect-src 'none'`). Test `test/parity.test.ts` chạy cùng dữ liệu mẫu và yêu cầu kết quả khớp với bản Python.
+Trang tĩnh dùng TypeScript thuần, không cần máy chủ. Trang có bộ đọc `.xlsx` và CSV riêng, chạy cùng thuật toán với dịch vụ ML (trừ Gradient Boosting, vì cách này chưa từng thắng trên dữ liệu thật). Trang cho chọn khoảng dự báo 7 ngày, 15 ngày, 1 tháng, 2 tháng, hoặc tự chọn ngày bắt đầu và kết thúc (dài tối đa 92 ngày, kết thúc không quá 120 ngày sau ngày cuối có dữ liệu). Mỗi khoảng được thử lại trên đúng độ dài và độ lùi đó, nên mức sai lệch hiển thị là của dự báo xa như vậy. Người dùng có thể nhập **lịch sự kiện** (khuyến mãi, lễ Tết, hàng mới về, hết hàng; cả đã qua và sắp tới, cho tất cả hoặc một số mã mẫu; lưu trong `localStorage`). Ngày sự kiện đã qua được thay bằng mức bán bình thường của 28 ngày trước đó khi tính mức bán và hệ số theo thứ. Tỷ lệ bán thực tế / bình thường được gộp theo loại sự kiện để làm hệ số cho ngày sự kiện sắp tới, trừ khi người dùng nhập %. Hết hàng luôn là ×0. Khi thử lại, ngày của một sự kiện dùng hệ số học từ các sự kiện khác cùng loại (leave-one-out), và trang hiển thị sai lệch khi có và khi không có lịch (`src/events.ts`). Mọi tính toán chạy trong Web Worker. CSP chặn mọi kết nối mạng (`connect-src 'none'`). Test `test/parity.test.ts` chạy cùng dữ liệu mẫu và yêu cầu kết quả khớp với bản Python.
 
 ```bash
 pnpm --filter @modelforge/forecast-web dev     # chạy thử tại http://localhost:5173
@@ -132,7 +132,7 @@ pnpm --filter @modelforge/web dev
 | `pnpm --filter @modelforge/shared test` | RBAC, ModelSpec, che bí mật, thông báo lỗi, form dự báo (9 test) |
 | `pnpm --filter @modelforge/api test` | 23 unit + 21 e2e API trên Postgres/Redis thật; ML và S3 được mock (44 test) |
 | `cd services/ml && .venv/bin/pytest -q` | Profiling, huấn luyện, sandbox, dự báo bán hàng, API ML (43 test) |
-| `pnpm --filter @modelforge/forecast-web test` | Bản web dự báo: khớp Python (mẫu và màu/size, 7 và 14 ngày), dự báo dài và khoảng tự chọn, không đọc cột khách hàng, CSV (14 test) |
+| `pnpm --filter @modelforge/forecast-web test` | Bản web dự báo: khớp Python (mẫu và màu/size, 7 và 14 ngày), dự báo dài và khoảng tự chọn, lịch sự kiện trên dữ liệu giả lập, không đọc cột khách hàng, CSV (19 test) |
 | `pnpm --filter @modelforge/web typecheck && pnpm --filter @modelforge/web build` | Kiểu và build Next.js |
 | `E2E_BASE_URL=http://localhost:3000 pnpm --filter @modelforge/web test:e2e` | Playwright chạy trên một stack đang chạy: đăng ký, tải dữ liệu, lập kế hoạch, huấn luyện, so sánh, triển khai, tạo key, gọi `/predict`; dự báo bán hàng từ file kiểu Sapo và tải Excel |
 
