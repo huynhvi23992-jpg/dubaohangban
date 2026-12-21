@@ -1,5 +1,6 @@
 /**
- * Event calendar: holidays, promotions, new arrivals, stock-outs.
+ * Event calendar: holidays, promotions, new arrivals, stock-outs, seasons
+ * and market trends.
  *
  * Past events (inside the data) are taken out of the "normal" sales the
  * forecaster learns from: each affected day is replaced by the average of
@@ -17,13 +18,15 @@
  * 1 - share × (1 - multiplier) of the SKUs concerned.
  */
 
-export type EventType = 'promo' | 'holiday' | 'arrival' | 'stockout' | 'other';
+export type EventType = 'promo' | 'holiday' | 'arrival' | 'stockout' | 'season' | 'trend' | 'other';
 
 export const EVENT_LABELS: Record<EventType, string> = {
   promo: 'Khuyến mãi',
   holiday: 'Lễ, Tết',
   arrival: 'Hàng mới về',
   stockout: 'Hết hàng',
+  season: 'Theo mùa',
+  trend: 'Xu thế thị trường',
   other: 'Khác',
 };
 

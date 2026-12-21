@@ -83,6 +83,21 @@ describe('event calendar', () => {
     expect(noInfo.totals.forecastTotal).toBeCloseTo(plain.totals.forecastTotal, 5);
   });
 
+  it('accepts season and market-trend events with an expected %', () => {
+    const plain = run(rows, { horizon: 7 });
+    const [d0, , , d3] = plain.forecastDates;
+    const r = run(rows, { horizon: 7, events: [
+      { type: 'season', name: 'Mùa lạnh', from: d0, to: plain.forecastDates[6], keys: ['A'], effect: 0.3 },
+      { type: 'trend', name: 'Mẫu B đang giảm', from: d3, to: plain.forecastDates[6], keys: ['B'], effect: -0.2 },
+    ] });
+    const A0 = plain.series.find((x) => x.key === 'A')!, A1 = r.series.find((x) => x.key === 'A')!;
+    const B0 = plain.series.find((x) => x.key === 'B')!, B1 = r.series.find((x) => x.key === 'B')!;
+    expect(A1.forecast[0] / A0.forecast[0]).toBeCloseTo(1.3, 2);
+    expect(B1.forecast[3] / B0.forecast[3]).toBeCloseTo(0.8, 2);
+    expect(B1.forecast[0]).toBeCloseTo(B0.forecast[0], 5);
+    expect(r.events!.items.map((i) => i.label)).toEqual(['Theo mùa', 'Xu thế thị trường']);
+  });
+
   it('works at colour/size level and keeps SKUs summing to the model', () => {
     const r = run(rows, { horizon: 7, level: 'sku', events: pastEvents });
     expect(r.events!.scoreWith).toBeTruthy();
