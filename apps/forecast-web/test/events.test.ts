@@ -96,3 +96,56 @@ describe('event calendar', () => {
     expect(() => run(rows, { events: [{ type: 'promo', from: iso(10), to: iso(12), keys: ['A;drop'] }] })).toThrow(/mã mẫu/);
   });
 });
+
+// Model D sells two colours equally; colour X has been out of stock since day 200 (until the end of the data).
+function makeColourRows(): Raw[][] {
+  const r = rng(11);
+  const rows: Raw[][] = [['date', 'order_id', 'sku', 'name', 'quantity', 'amount']];
+  let o = 0;
+  for (let d = 0; d < N; d++)
+    for (const c of ['X', 'Y']) {
+      const mu = c === 'X' && d >= 200 ? 0 : 4 * (1 + 0.15 * Math.sin((2 * Math.PI * d) / 7));
+      const q = poisson(r, mu);
+      if (q > 0) rows.push([`${dmy(d)} 10:00:00`, `O${o++}`, `D-${c}-M`, `Mẫu D - ${c} - M`, q, 100000 * q]);
+    }
+  return rows;
+}
+
+describe('colour/size events', () => {
+  const rows = makeColourRows();
+  const plain = run(rows, { horizon: 7, level: 'sku' });
+  const end = plain.dataEnd;
+  const later = plain.forecastDates[6];
+  const sum = (r: ReturnType<typeof run>, k: string) => r.series.filter((x) => x.key.startsWith(k)).reduce((n, x) => n + x.forecastTotal, 0);
+
+  it('restocked colour: the model forecast gets the lost sales back, the colour forecasts again', () => {
+    const r = run(rows, { horizon: 7, level: 'sku', events: [{ type: 'stockout', from: iso(200), to: end, keys: ['D-X'] }] });
+    expect(sum(r, 'D-X')).toBeGreaterThan(20); // ~4/day restored
+    expect(sum(plain, 'D-X')).toBeLessThan(6); // only the small prior share
+    const m = run(rows, { horizon: 7, level: 'model', events: [{ type: 'stockout', from: iso(200), to: end, keys: ['D-X'] }] });
+    expect(m.totals.forecastTotal).toBeGreaterThan(plain.totals.forecastTotal * 1.6);
+    expect(m.events!.items[0].matched).toBe(1);
+  });
+
+  it('colour still out: only that colour goes to zero and the backtest improves', () => {
+    const ev = [{ type: 'stockout' as const, from: iso(200), to: later, keys: ['D-X'] }];
+    for (const level of ['sku', 'model'] as const) {
+      const r = run(rows, { horizon: 7, level, events: ev });
+      if (level === 'sku') {
+        expect(sum(r, 'D-X')).toBe(0);
+        expect(sum(r, 'D-Y')).toBeGreaterThan(20);
+      }
+      // about half of the restored model level
+      const full = run(rows, { horizon: 7, level, events: [{ type: 'stockout', from: iso(200), to: end, keys: ['D-X'] }] });
+      expect(r.totals.forecastTotal / full.totals.forecastTotal).toBeGreaterThan(0.35);
+      expect(r.totals.forecastTotal / full.totals.forecastTotal).toBeLessThan(0.65);
+      expect(r.events!.scoreWith!.weeklyWape).toBeLessThanOrEqual(r.events!.scoreWithout!.weeklyWape + 1e-9);
+    }
+  });
+
+  it('warns about unknown colour codes and splits mixed lists', () => {
+    const r = run(rows, { horizon: 7, events: [{ type: 'stockout', from: iso(200), to: end, keys: ['D', 'D-Z'] }] });
+    expect(r.events!.items).toHaveLength(2);
+    expect(r.events!.warnings.join(' ')).toMatch(/D-Z/);
+  });
+});

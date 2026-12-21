@@ -5,7 +5,7 @@
  * and test/parity.test.ts checks the two against each other.
  */
 import type { Raw } from './read';
-import { buildEventContext, validateEvents, type EventSpec, type EventsInfo } from './events';
+import { buildEventContext, isSkuKey, splitMixed, validateEvents, type EventSpec, type EventsInfo } from './events';
 
 // ── Column detection ────────────────────────────────────────────────────────
 
@@ -643,6 +643,10 @@ interface Internal {
   /** Predicted model totals per backtest cut (event multipliers included). */
   predByCut: Map<number, number[]>;
   fc: number[][];
+  /** Final best-method weekly levels, weekday shape and window offset (for colour/size events). */
+  level: number[];
+  shape: number[];
+  offset: number;
   events?: EventsInfo;
 }
 
@@ -675,17 +679,29 @@ const sortSeries = (s: Series[]) => s.sort((a, b) => b.forecastTotal - a.forecas
  * offset = days skipped after the last data day before the forecast window starts.
  * With offset 0 and horizon <= 28 this matches services/ml sales_forecast exactly.
  */
-export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 28, maxWindows = 16, offset = 0, events: EventSpec[] = []): Omit<Result, 'prep' | 'options' | 'level'> & { _internal: Internal } {
+export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 28, maxWindows = 16, offset = 0, events: EventSpec[] = [], skuPrepared: Prepared[] = []): Omit<Result, 'prep' | 'options' | 'level'> & { _internal: Internal } {
   if (!(horizon >= 1 && horizon <= MAX_HORIZON)) throw new Error(`Số ngày dự báo phải từ 1 đến ${MAX_HORIZON}`);
   if (!(offset >= 0 && offset + horizon <= MAX_LEAD_DAYS)) throw new Error(`Chỉ dự báo được tối đa ${MAX_LEAD_DAYS} ngày sau ngày cuối có dữ liệu`);
   const d = dailyMatrix(prepared);
   const { h, mat, nDays, firstDay } = d;
   // With events, levels and weekday shape are learned from sales with event days normalised.
-  const E = events.length ? buildEventContext(events, h, mat, d.keys, (k) => k, firstDay, nDays) : null;
+  let E: ReturnType<typeof buildEventContext> | null = null;
+  if (events.length) {
+    let sku: Parameters<typeof buildEventContext>[3];
+    if (skuPrepared.length && events.some((e) => e.keys?.some(isSkuKey))) {
+      const ds = dailyMatrix(skuPrepared);
+      if (ds.firstDay !== firstDay || ds.nDays !== nDays) throw new Error('SKU and model data cover different periods');
+      const gidx = new Map(d.keys.map((k, i) => [k, i]));
+      const groups = ds.keys.map((k) => gidx.get(seriesKey(k, 'model')) ?? -1);
+      const g0 = groups.map((g) => Math.max(0, g));
+      sku = { grid: ds, groups, shares: (clean, upto) => skuShares(clean, g0, d.keys.length, upto) };
+    }
+    E = buildEventContext(events, d, (k) => k, sku);
+  }
   const hf = E ? E.clean : h;
-  const multSum = (s: number, a: number, b: number) => {
+  const multSum = (s: number, a: number, b: number, upto: number) => {
     let m = 0;
-    for (let t = a; t < b; t++) m += E!.mult(s, t);
+    for (let t = a; t < b; t++) m += E!.mult(s, t, upto);
     return m;
   };
   if (nDays < MIN_HISTORY_DAYS) throw new Error(`Cần ít nhất ${MIN_HISTORY_DAYS} ngày dữ liệu (hiện có ${nDays} ngày)`);
@@ -712,7 +728,7 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     seen.push(new Set(Object.keys(levels)));
     for (const [name, lvl] of Object.entries(levels)) {
       const arr = perMethod.get(name) ?? perMethod.set(name, []).get(name)!;
-      const pred = E ? lvl.map((v, s) => (v / 7) * multSum(s, cut + bo, cut + bo + bt)) : lvl.map((v) => (v * bt) / 7);
+      const pred = E ? lvl.map((v, s) => (v / 7) * multSum(s, cut + bo, cut + bo + bt, cut)) : lvl.map((v) => (v * bt) / 7);
       (predsByCut.get(cut) ?? predsByCut.set(cut, {}).get(cut)!)[name] = pred;
       arr.push([actual, pred.filter((_, i) => act[i])]);
     }
@@ -767,7 +783,7 @@ export function forecastSales(prepared: Prepared[], horizon = 7, historyDays = 2
     },
     seriesCount: series.length,
     series,
-    _internal: { keys: d.keys, cuts: winCuts, bt, bo, levelsByCut: new Map(winCuts.map((c) => [c, levelsByCut.get(c)![best]])), predByCut: new Map(winCuts.map((c) => [c, predsByCut.get(c)![best]])), fc, events: E?.info },
+    _internal: { keys: d.keys, cuts: winCuts, bt, bo, levelsByCut: new Map(winCuts.map((c) => [c, levelsByCut.get(c)![best]])), predByCut: new Map(winCuts.map((c) => [c, predsByCut.get(c)![best]])), fc, level, shape, offset, events: E?.info },
   };
 }
 
@@ -789,8 +805,15 @@ export function splitToSkus(model: ReturnType<typeof forecastSales>, preparedSku
   const midx = new Map(internal.keys.map((k, i) => [k, i]));
   const d = dailyMatrix(preparedSku);
   const { h: hRaw, mat, nDays } = d;
-  // shares come from sales with event days normalised (e.g. a stock-out does not shrink a size's share)
-  const h = events.length ? buildEventContext(events, hRaw, mat, d.keys, (k) => seriesKey(k, 'model'), d.firstDay, nDays).clean : hRaw;
+  // With events, shares come from sales with event days normalised (a stock-out does not shrink a size's
+  // share) and each SKU gets its own day multipliers (a colour out of stock forecasts 0).
+  const ctx = events.length ? buildEventContext(events, d, (k) => seriesKey(k, 'model')) : null;
+  const h = ctx ? ctx.clean : hRaw;
+  const daySum = (i: number, a: number, b: number) => {
+    let m = 0;
+    for (let t = a; t < b; t++) m += ctx!.mult(i, t);
+    return m;
+  };
   if (isoDay(d.firstDay + nDays - 1) !== model.dataEnd) throw new Error('SKU and model data cover different periods');
   const groupKeys = d.keys.map((k) => seriesKey(k, 'model'));
   const keep = groupKeys.map((g) => midx.has(g));
@@ -801,11 +824,16 @@ export function splitToSkus(model: ReturnType<typeof forecastSales>, preparedSku
     const lvl = internal.predByCut.get(cut)!;
     const share = skuShares(h, groups, nG, cut);
     const act = d.keys.map((_, i) => keep[i] && mat[i].slice(0, cut).some((v) => !Number.isNaN(v)));
-    parts.push([hRaw.map((r) => sumRange(r, cut + internal.bo, cut + internal.bo + internal.bt)).filter((_, i) => act[i]), share.map((s, i) => lvl[groups[i]] * s).filter((_, i) => act[i])]);
+    const lv = internal.levelsByCut.get(cut)!;
+    const pred = ctx ? share.map((s, i) => (lv[groups[i]] / 7) * s * daySum(i, cut + internal.bo, cut + internal.bo + internal.bt)) : share.map((s, i) => lvl[groups[i]] * s);
+    parts.push([hRaw.map((r) => sumRange(r, cut + internal.bo, cut + internal.bo + internal.bt)).filter((_, i) => act[i]), pred.filter((_, i) => act[i])]);
   }
   const score = parts.length ? summarize(parts) : null;
   const share = skuShares(h, groups, nG, nDays).map((s, i) => (keep[i] ? s : 0));
-  const fc = d.keys.map((_, i) => internal.fc[groups[i]].map((v) => v * share[i]));
+  const start = nDays + internal.offset;
+  const fc = ctx
+    ? d.keys.map((_, i) => internal.shape.map((sh, j) => (internal.level[groups[i]] / 7) * sh * share[i] * ctx.mult(i, start + j)))
+    : d.keys.map((_, i) => internal.fc[groups[i]].map((v) => v * share[i]));
   const totals = fc.map((r) => r.reduce((n, v) => n + v, 0));
   const table = parts.length ? intervalTable(parts) : [];
   const { lo, p80, hi } = applyInterval(totals, table);
@@ -818,6 +846,13 @@ export function splitToSkus(model: ReturnType<typeof forecastSales>, preparedSku
   sortSeries(series);
   const { _internal: _drop, ...rest } = model;
   void _drop;
+  if (ctx) {
+    // shop totals = sum of the colour/size forecasts, so the two levels agree
+    const day = rest.totals.forecast.map((_, j) => round(fc.reduce((n, r, i) => n + (keep[i] ? r[j] : 0), 0), 2));
+    const tot = day.reduce((n, v) => n + v, 0);
+    const k = rest.totals.forecastTotal > 0 ? tot / rest.totals.forecastTotal : 1;
+    rest.totals = { ...rest.totals, forecast: day, forecastTotal: round(tot, 1), low: round(rest.totals.low * k, 1), high: round(rest.totals.high * k, 1) };
+  }
   return {
     ...rest,
     series,
@@ -844,17 +879,17 @@ export function run(rows: Raw[][], opts: Partial<Options> = {}, historyDays = 28
     offset = s - lastDay - 1;
     o.horizon = e - s + 1;
   }
-  const events = o.events ?? [];
-  const bad = validateEvents(events);
+  const bad = validateEvents(o.events ?? []);
   if (bad) throw new Error(bad);
-  const skuRows = o.level === 'sku' ? prepareLines(lines, 'sku', clean).rows : [];
+  const events = splitMixed(o.events ?? []);
+  const skuRows = o.level === 'sku' || events.some((e) => e.keys?.some(isSkuKey)) ? prepareLines(lines, 'sku', clean).rows : [];
   const finish = (model: ReturnType<typeof forecastSales>, ev: EventSpec[]): Omit<Result, 'prep' | 'options' | 'level'> => {
     if (o.level === 'sku') return splitToSkus(model, skuRows, historyDays, ev);
     const { _internal: _drop, ...rest } = model;
     void _drop;
     return rest;
   };
-  const model = forecastSales(prepared, o.horizon, historyDays, 16, offset, events);
+  const model = forecastSales(prepared, o.horizon, historyDays, 16, offset, events, skuRows);
   const result = finish(model, events);
   if (events.length && model._internal.events) {
     // Same backtest without the calendar, so the page can show whether it helped.

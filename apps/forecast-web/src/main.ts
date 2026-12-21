@@ -132,7 +132,7 @@ function renderEvents() {
     const name = h('input', { type: 'text', maxlength: 80, placeholder: 'Tên (ví dụ Sale 12.12)', value: row.name, 'aria-label': `Tên sự kiện ${i + 1}` });
     const from = h('input', { type: 'date', value: row.from, 'aria-label': `Sự kiện ${i + 1} từ ngày` });
     const to = h('input', { type: 'date', value: row.to, 'aria-label': `Sự kiện ${i + 1} đến ngày` });
-    const keys = h('input', { type: 'text', maxlength: 200, placeholder: 'Tất cả sản phẩm', value: row.keys, 'aria-label': `Sự kiện ${i + 1} áp dụng cho mã mẫu` });
+    const keys = h('input', { type: 'text', maxlength: 200, placeholder: 'Tất cả sản phẩm', value: row.keys, 'aria-label': `Sự kiện ${i + 1} áp dụng cho mã mẫu hoặc mã màu/size` });
     const pct = h('input', { type: 'number', min: -100, max: 1000, step: 1, inputmode: 'decimal', placeholder: row.type === 'stockout' ? '−100' : 'Tự học', value: row.type === 'stockout' ? '' : row.pct, disabled: row.type === 'stockout', 'aria-label': `Sự kiện ${i + 1} mức ảnh hưởng dự kiến, phần trăm` });
     const del = h('button', { type: 'button', class: 'btn ghost small-btn del', 'aria-label': `Xoá sự kiện ${i + 1}` }, '✕');
     const sync = () => {
@@ -147,7 +147,7 @@ function renderEvents() {
       h('label', { class: 'ev-name' }, h('span', {}, 'Tên'), name),
       h('label', {}, h('span', {}, 'Từ ngày'), from),
       h('label', {}, h('span', {}, 'Đến ngày'), to),
-      h('label', { class: 'ev-keys' }, h('span', {}, 'Áp dụng cho mã mẫu'), keys),
+      h('label', { class: 'ev-keys' }, h('span', {}, 'Áp dụng cho (mã mẫu / màu / size)'), keys),
       h('label', { class: 'ev-pct' }, h('span', {}, 'Ảnh hưởng %'), pct),
       del);
   }));
@@ -181,7 +181,7 @@ function readEvents(): EventSpec[] | null {
     if (daysBetween(r.from, r.to) < 0) return fail('ngày kết thúc phải sau ngày bắt đầu.');
     if (daysBetween(r.from, r.to) > 366) return fail('dài tối đa 1 năm.');
     const keys = r.keys.split(/[,;\s]+/).map((k) => k.trim()).filter(Boolean);
-    if (keys.some((k) => !/^[\p{L}\p{N}_.]{1,40}$/u.test(k))) return fail('mã mẫu chỉ gồm chữ, số, cách nhau bằng dấu phẩy (ví dụ 169, 190).');
+    if (keys.some((k) => !/^[\p{L}\p{N}_.]{1,40}(-[\p{L}\p{N}_.]{1,40}){0,3}$/u.test(k))) return fail('mã chỉ gồm chữ, số và dấu gạch ngang, cách nhau bằng dấu phẩy (ví dụ 169, 181-NAUMOCHA, 181-NAUMOCHA-L).');
     let effect: number | null = null;
     if (r.type !== 'stockout' && r.pct.trim() !== '') {
       const v = Number(r.pct);
@@ -670,7 +670,7 @@ function renderChart() {
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Biểu đồ số sản phẩm bán mỗi ngày${focus ? ` của ${focus.key}` : ''}: ${nH} ngày đã bán và ${fc.length} ngày dự báo` });
   axes(svg, ticks, L, R, y);
   // event periods inside the visible range
-  const evShown = (r.events?.items ?? []).filter((e) => e.to >= dates[0] && e.from <= dates[dates.length - 1] && (!focus || e.scope === 'Tất cả sản phẩm' || e.scope.split(', ').includes((focus.group ?? focus.key).toUpperCase())));
+  const evShown = (r.events?.items ?? []).filter((e) => e.to >= dates[0] && e.from <= dates[dates.length - 1] && (!focus || e.scope === 'Tất cả sản phẩm' || e.scope.split(', ').some((k) => { const f = focus.key.toUpperCase(), g = (focus.group ?? focus.key).toUpperCase(); return k === g || k === f || f.startsWith(`${k}-`) || k.startsWith(`${f}-`); })));
   for (const e of evShown) {
     const a = Math.max(0, daysBetween(dates[0], e.from)), b = Math.min(dates.length - 1, daysBetween(dates[0], e.to));
     const half = (R - L) / Math.max(1, dates.length - 1) / 2;
