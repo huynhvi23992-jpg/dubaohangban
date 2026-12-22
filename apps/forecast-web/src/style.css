@@ -287,3 +287,18 @@ tbody tr.static { cursor: default; }
 .filebar .btn:not(.primary) { background: transparent; color: var(--on-ground); border-color: rgba(255, 255, 255, .5); }
 .filebar .btn:not(.primary):hover { background: rgba(255, 255, 255, .1); }
 .hero { box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); }
+
+/* coloured tiles: each one sets its own colours, so the pills, meters and sparkline inside follow */
+.kpis .kpi { border: 0; }
+.kpis .kpi:nth-child(1) { --surface: #0d7680; --fg: #ffffff; --subtle: rgba(255,255,255,.82); --muted: rgba(255,255,255,.18); --series-1: #ffffff; --series-2: #ffd166; --good: #a6f0b8; --critical: #ffb3b3; background: var(--surface); color: var(--fg); }
+.kpis .kpi:nth-child(2) { --surface: #f4b63f; --fg: #1a1817; --subtle: #4a3812; --muted: rgba(0,0,0,.1); --series-1: #1a1817; --series-1-soft: rgba(0,0,0,.14); background: var(--surface); color: var(--fg); }
+.kpis .kpi:nth-child(3) { --surface: #2c6bc9; --fg: #ffffff; --subtle: rgba(255,255,255,.84); --muted: rgba(255,255,255,.18); --series-1: #ffffff; --series-1-soft: rgba(255,255,255,.28); background: var(--surface); color: var(--fg); }
+.kpis .kpi:nth-child(4) { --surface: #d9e8fb; --fg: #13325e; --subtle: #3d5275; --muted: rgba(19,50,94,.1); background: var(--surface); color: var(--fg); }
+.kpis .kpi .hint, .kpis .kpi .label { color: var(--subtle); }
+
+/* result cards: soft fills with a coloured top edge */
+#results .card:not(.hero) { border: 0; border-top: 6px solid #2c6bc9; background: #edf3fc; }
+#results .grid-3 > .card:not(.span-2):not(.hero) { border-top-color: #f4b63f; background: #fdf5e4; }
+#results .events-card, #results #table-card { border-top-color: #0d7680; background: #e9f5f5; }
+#results .card .note, #results .card .top-track { background: rgba(255,255,255,.75); }
+#results input[type='search'] { background: #ffffff; }
