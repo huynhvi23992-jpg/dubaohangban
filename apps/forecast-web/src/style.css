@@ -1,17 +1,17 @@
-/* Palette: pale green ground, ink, teal (sold / actions), claret (forecast). Always light. */
+/* Palette: navy ground (white text on it, white cards), ink, teal (sold / actions), claret (forecast). Always light. */
 :root {
   color-scheme: light;
-  --bg: #dcefea;
+  --bg: #13325e;
   --surface: #ffffff;
-  --muted: #eef7f4;
-  --border: #c4ddd6;
+  --muted: #eef3fa;
+  --border: #d3deec;
   --fg: #1a1817;
-  --subtle: #4d5a57;
+  --subtle: #4f5869;
   --primary: #0d7680;
   --primary-fg: #ffffff;
   --danger: #b3261e;
-  --viz-grid: #e2eeea;
-  --viz-axis: #75827f;
+  --viz-grid: #e6ecf4;
+  --viz-axis: #7a8394;
   --series-1: #0d7680;
   --series-1-soft: #b3dadd;
   --series-2: #990f3d;
@@ -23,7 +23,7 @@
   --critical: #c8302f;
   --critical-text: #b3261e;
   --hero: #990f3d;
-  --mast: #1a1817;
+  --mast: #0b1f3d;
   --shadow: 0 1px 0 rgba(26, 24, 23, .06);
   --event: rgba(13, 118, 128, 0.10); --event-out: rgba(120, 120, 120, 0.16); --violet: #0d7680;
 }
@@ -275,3 +275,15 @@ td.sparkcell .spark { width: 90px; height: 28px; display: block; }
 .ev-tag.t-stockout::before { background: var(--subtle); }
 tbody tr.static { cursor: default; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+
+/* text that sits straight on the navy ground */
+:root { --on-ground: #ffffff; --on-ground-dim: rgba(255, 255, 255, .78); }
+.setup-intro h1, .filebar, .notes, .notes-list li strong, .foot { color: var(--on-ground); }
+.setup-intro .lead, .filebar .hint, .filebar .eyebrow, .filebar .subtle, .notes .hint, .notes-list li, .foot.subtle { color: var(--on-ground-dim); }
+.foot a, .notes a { color: #9fd3ff; }
+.notes { border-top-color: rgba(255, 255, 255, .5); }
+.notes-list li::before { background: #ffffff; color: var(--mast); }
+.drop { border-color: #ffffff; border-style: solid; border-width: 0; }
+.filebar .btn:not(.primary) { background: transparent; color: var(--on-ground); border-color: rgba(255, 255, 255, .5); }
+.filebar .btn:not(.primary):hover { background: rgba(255, 255, 255, .1); }
+.hero { box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); }
