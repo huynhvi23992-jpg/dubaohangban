@@ -14,85 +14,99 @@
     <a class="skip" href="#main">Bỏ qua tới nội dung chính</a>
     <header class="top">
       <div class="wrap top-inner">
-        <div class="brand"><span class="logo" aria-hidden="true">↗</span> Dự báo bán hàng</div>
-        <p class="privacy">🔒 File được xử lý ngay trên trình duyệt của bạn, không gửi lên máy chủ nào.</p>
+        <div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" /><path d="M7 22l6-7 5 4 7-9" /></svg> Dự báo bán hàng</div>
+        <p class="privacy"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></svg> File chỉ xử lý trên máy của bạn, không gửi đi đâu</p>
       </div>
     </header>
     <main id="main" class="wrap">
-      <section id="setup" class="card" aria-labelledby="form-title">
-        <h1 id="form-title">Dự báo số lượng bán cho từng sản phẩm</h1>
-        <p class="subtle">
-          Chọn file đơn hàng xuất từ Sapo (“Danh sách đơn hàng”, tải nguyên bản) hoặc file CSV / Excel có các cột ngày, mã hàng, số lượng. Hệ thống tự cộng số lượng bán theo ngày, thử nhiều cách dự báo trên các tuần gần nhất và chọn cách sai lệch ít nhất.
-        </p>
+      <section id="setup" aria-labelledby="form-title">
         <form id="form" novalidate>
-          <div id="drop" class="drop">
-            <label for="file" class="drop-label">
-              <strong>Chọn file đơn hàng</strong> hoặc kéo thả vào đây
-              <span class="subtle">.xlsx hoặc .csv</span>
-            </label>
-            <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt" aria-describedby="file-err" />
-            <p id="file-name" class="file-name" aria-live="polite"></p>
-            <p id="file-err" class="err" role="alert"></p>
-          </div>
-          <div class="grid">
-            <fieldset class="field period">
-              <legend>Dự báo cho</legend>
-              <div class="seg" role="radiogroup" aria-label="Khoảng thời gian dự báo">
-                <label><input type="radio" name="period" value="7" checked /><span>7 ngày tới</span></label>
-                <label><input type="radio" name="period" value="15" /><span>15 ngày tới</span></label>
-                <label><input type="radio" name="period" value="30" /><span>1 tháng tới</span></label>
-                <label><input type="radio" name="period" value="60" /><span>2 tháng tới</span></label>
-                <label><input type="radio" name="period" value="custom" /><span>Tự chọn</span></label>
-              </div>
-              <div id="custom" class="custom" hidden>
-                <label>Từ ngày <input id="startDate" type="date" aria-describedby="period-err" /></label>
-                <label>Đến ngày <input id="endDate" type="date" aria-describedby="period-err" /></label>
-              </div>
-              <p id="period-hint" class="hint">Tính từ ngày sau ngày cuối cùng có trong file.</p>
-              <p id="period-err" class="err" role="alert"></p>
-            </fieldset>
-            <fieldset class="field events-field">
-              <legend>Lịch sự kiện <span class="opt">(không bắt buộc, giúp dự báo sát hơn)</span></legend>
-              <p class="hint">
-                Ghi lại các đợt khuyến mãi, lễ Tết, hàng mới về, hết hàng: cả <strong>đã qua</strong> (nằm trong thời gian của file) lẫn <strong>sắp tới</strong>.
-                Đợt đã qua giúp hệ thống bỏ những ngày bất thường khi tính mức bán bình thường và tự học mỗi loại làm bán tăng/giảm bao nhiêu.
-                Đợt sắp tới được cộng vào dự báo. Để trống ô % thì hệ thống tự dùng mức đã học từ các đợt cùng loại.
-                Ô “Áp dụng cho” để trống là tất cả sản phẩm; có thể ghi mã mẫu (<code>181</code>), một màu (<code>181-NAUMOCHA</code>, gồm mọi size) hoặc đúng một mã (<code>181-NAUMOCHA-L</code>), nhiều mã cách nhau bằng dấu phẩy.
-                Nếu chỉ hết vài màu/size thì nên ghi đúng màu/size đó để các màu còn hàng vẫn tính bình thường.
-                Lịch được lưu trên trình duyệt này để lần sau không phải nhập lại.
+          <div class="setup-hero">
+            <div class="setup-intro">
+              <h1 id="form-title">Biết trước mẫu nào sẽ bán bao nhiêu</h1>
+              <p class="lead">
+                Thả file “Danh sách đơn hàng” xuất từ Sapo (tải nguyên bản), hoặc CSV / Excel có cột ngày, mã hàng, số lượng. Hệ thống cộng số bán theo ngày, thử nhiều cách dự báo trên các tuần gần nhất rồi giữ cách sai lệch ít nhất.
               </p>
-              <div id="events" class="events"></div>
-              <div class="events-actions">
-                <button type="button" id="add-event" class="btn small-btn">+ Thêm sự kiện</button>
-                <button type="button" id="clear-events" class="btn ghost small-btn" hidden>Xoá hết</button>
+              <div id="drop" class="drop">
+                <svg class="drop-ico" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6h14l10 10v26H14z" /><path d="M28 6v10h10" /><path d="M20 34l5-6 4 3 6-8" /></svg>
+                <label for="file" class="drop-label">
+                  <strong>Chọn file đơn hàng</strong>
+                  <span>hoặc kéo thả vào đây · .xlsx, .csv</span>
+                </label>
+                <input id="file" name="file" type="file" accept=".xlsx,.csv,.txt" aria-describedby="file-err" />
+                <p id="file-name" class="file-name" aria-live="polite"></p>
+                <p id="file-err" class="err" role="alert"></p>
               </div>
-              <p id="events-err" class="err" role="alert"></p>
-            </fieldset>
-            <div class="field">
-              <label for="level">Dự báo theo</label>
-              <select id="level" name="level">
-                <option value="model">Mẫu sản phẩm (khuyên dùng)</option>
-                <option value="sku">Từng mã màu / size</option>
-              </select>
-              <p class="hint">Mẫu = phần mã trước dấu “-”, ví dụ 169-XANHWASH-L thuộc mẫu 169.</p>
             </div>
-            <div class="field">
-              <label for="maxUnits">Bỏ đơn sỉ / bất thường trên (sp/đơn)</label>
-              <input id="maxUnits" name="maxUnits" type="number" min="1" max="100000" value="50" inputmode="numeric" aria-describedby="maxUnits-err" />
-              <p id="maxUnits-err" class="err" role="alert"></p>
+            <div class="setup-side">
+              <fieldset class="field period">
+                <legend>Dự báo cho</legend>
+                <div class="seg" role="radiogroup" aria-label="Khoảng thời gian dự báo">
+                  <label><input type="radio" name="period" value="7" checked /><span>7 ngày</span></label>
+                  <label><input type="radio" name="period" value="15" /><span>15 ngày</span></label>
+                  <label><input type="radio" name="period" value="30" /><span>1 tháng</span></label>
+                  <label><input type="radio" name="period" value="60" /><span>2 tháng</span></label>
+                  <label><input type="radio" name="period" value="custom" /><span>Tự chọn</span></label>
+                </div>
+                <div id="custom" class="custom" hidden>
+                  <label>Từ ngày <input id="startDate" type="date" aria-describedby="period-err" /></label>
+                  <label>Đến ngày <input id="endDate" type="date" aria-describedby="period-err" /></label>
+                </div>
+                <p id="period-hint" class="hint">Tính từ ngày sau ngày cuối cùng có trong file.</p>
+                <p id="period-err" class="err" role="alert"></p>
+              </fieldset>
+              <div class="pair">
+                <div class="field">
+                  <label for="level">Dự báo theo</label>
+                  <select id="level" name="level">
+                    <option value="model">Mẫu sản phẩm (khuyên dùng)</option>
+                    <option value="sku">Từng mã màu / size</option>
+                  </select>
+                  <p class="hint">Mẫu = phần mã trước dấu “-”: 169-XANHWASH-L thuộc mẫu 169.</p>
+                </div>
+                <div class="field">
+                  <label for="maxUnits">Bỏ đơn sỉ trên (sp/đơn)</label>
+                  <input id="maxUnits" name="maxUnits" type="number" min="1" max="100000" value="50" inputmode="numeric" aria-describedby="maxUnits-err" />
+                  <p id="maxUnits-err" class="err" role="alert"></p>
+                </div>
+              </div>
+              <fieldset class="field checks">
+                <legend>Lọc dữ liệu</legend>
+                <label><input type="checkbox" id="excludeZero" checked /> Bỏ dòng giá 0đ (quà tặng, bao bì)</label>
+                <label><input type="checkbox" id="subtractReturns" /> Trừ hàng khách trả lại</label>
+                <p class="hint">Đơn huỷ luôn được loại. Tên, số điện thoại, địa chỉ khách không được đọc.</p>
+              </fieldset>
+              <div class="actions">
+                <button id="run" type="submit" class="btn primary big">Tính dự báo</button>
+                <span id="status" class="subtle" aria-live="polite"></span>
+              </div>
+              <p id="form-err" class="err" role="alert"></p>
             </div>
-            <fieldset class="field checks">
-              <legend>Lọc dữ liệu</legend>
-              <label><input type="checkbox" id="excludeZero" checked /> Bỏ dòng giá 0đ (quà tặng, bao bì)</label>
-              <label><input type="checkbox" id="subtractReturns" /> Trừ hàng khách trả lại</label>
-              <p class="hint">Đơn đã huỷ luôn được loại. Tên, số điện thoại, địa chỉ khách không được đọc.</p>
-            </fieldset>
           </div>
-          <div class="actions">
-            <button id="run" type="submit" class="btn primary">Tính dự báo</button>
-            <span id="status" class="subtle" aria-live="polite"></span>
-          </div>
-          <p id="form-err" class="err" role="alert"></p>
+          <fieldset class="field events-field">
+            <div class="events-head">
+              <div>
+                <legend>Lịch sự kiện</legend>
+                <p class="hint">Không bắt buộc, nhưng giúp dự báo sát hơn: khuyến mãi, lễ Tết, hàng về, hết hàng, mùa, xu thế thị trường.</p>
+              </div>
+              <div class="events-actions">
+                <button type="button" id="add-event" class="btn">+ Thêm sự kiện</button>
+                <button type="button" id="clear-events" class="btn ghost" hidden>Xoá hết</button>
+              </div>
+            </div>
+            <div id="events" class="events"></div>
+            <details class="howto">
+              <summary>Cách ghi lịch sự kiện</summary>
+              <ul>
+                <li>Ghi cả đợt <strong>đã qua</strong> (nằm trong thời gian của file) lẫn <strong>sắp tới</strong>. Đợt đã qua giúp hệ thống bỏ ngày bất thường khi tính mức bán bình thường và tự học mỗi loại làm bán tăng/giảm bao nhiêu. Đợt sắp tới được cộng vào dự báo.</li>
+                <li>Để trống ô % thì hệ thống dùng mức đã học từ các đợt cùng loại. Điều chưa từng xảy ra (ví dụ livestream lần đầu) thì nhập % dự kiến.</li>
+                <li><em>Theo mùa</em>: đặt cùng một tên cho cùng một mùa qua các năm (ví dụ “Mùa nóng”) và để trống %. Hệ thống học riêng từng mẫu, nên kaki có thể giảm trong khi polo tăng trong cùng mùa.</li>
+                <li>Ô “Áp dụng cho” để trống là tất cả sản phẩm. Có thể ghi mã mẫu (<code>181</code>), một màu (<code>181-NAUMOCHA</code>, gồm mọi size) hoặc đúng một mã (<code>181-NAUMOCHA-L</code>), cách nhau bằng dấu phẩy. Nếu chỉ hết vài màu/size thì ghi đúng màu/size đó.</li>
+                <li>Lịch được lưu trên trình duyệt này để lần sau không phải nhập lại.</li>
+              </ul>
+            </details>
+            <p id="events-err" class="err" role="alert"></p>
+          </fieldset>
         </form>
       </section>
       <section id="results" hidden></section>
@@ -109,8 +123,8 @@
             Nếu tuần vừa rồi bán tăng vọt, dự báo 1–2 tháng thường thấp hơn mức đó, vì dữ liệu cũ cho thấy các đợt tăng đột ngột ít khi kéo dài.
           </li>
           <li>
-            <strong>Hãy ghi Lịch sự kiện để hệ thống biết lễ Tết, khuyến mãi, hàng mới về, hết hàng, mùa (ví dụ mùa lạnh, mùa tựu trường) và xu thế thị trường (ví dụ một kiểu dáng đang lên hay đang giảm).</strong>
-            Nếu không ghi, hệ thống coi mọi ngày như nhau. Ghi cả các đợt đã qua để hệ thống tự học mức ảnh hưởng. Ô “Lịch sự kiện” trong kết quả cho biết sai lệch khi có và khi không có lịch. Những gì chưa từng xảy ra (ví dụ livestream lần đầu) thì hãy nhập % dự kiến. Với <em>Theo mùa</em>, hãy đặt cùng một tên cho cùng một mùa qua các năm (ví dụ “Mùa nóng”) và để trống %: hệ thống học riêng từng mẫu, nên kaki, quần dài có thể giảm trong khi polo tăng trong cùng mùa.
+            <strong>Không ghi lịch sự kiện thì mọi ngày được coi như nhau.</strong>
+            Hãy ghi lễ Tết, khuyến mãi, hàng về, hết hàng, mùa (mùa lạnh, mùa tựu trường) và xu thế thị trường (kiểu dáng đang lên hay giảm). Ô “Lịch sự kiện” trong kết quả cho biết sai lệch khi có và khi không có lịch.
           </li>
           <li>
             <strong>Dữ liệu càng dài, dự báo càng sát.</strong>

@@ -1,3 +1,6 @@
+import '@fontsource/libre-franklin/400.css';
+import '@fontsource/libre-franklin/600.css';
+import '@fontsource/libre-franklin/800.css';
 import type { Options, Result, Series } from './forecast';
 import { downloadXlsx, type Cell } from './xlsx-write';
 import { EVENT_LABELS, type EventSpec, type EventType } from './events';
@@ -351,7 +354,7 @@ function render(r: Result, fileName: string) {
       h('div', { class: 'filebar-actions' }, again, dl)),
     h('div', { class: 'hero-row' }, heroCard(r), kpiGrid(r)),
     h('div', { class: 'grid-3' },
-      card('span-2', 'Số lượng bán theo tuần', `${Math.min(12, weeks(r.totals.history, r.historyDates).length)} tuần gần nhất và dự báo · cột cam là dự báo`, weeklyChart(r)),
+      card('span-2', 'Số lượng bán theo tuần', `${Math.min(12, weeks(r.totals.history, r.historyDates).length)} tuần gần nhất và dự báo · cột đỏ đậm là dự báo`, weeklyChart(r)),
       card('', 'Bán theo thứ trong tuần', 'Trung bình mỗi ngày, 8 tuần gần nhất', weekdayChart(r))),
     h('div', { class: 'grid-3' },
       h('section', { class: 'card span-2', id: 'chart-card' }),

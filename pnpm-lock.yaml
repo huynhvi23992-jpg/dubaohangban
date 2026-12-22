@@ -136,6 +136,10 @@ importers:
         version: 2.1.9(@types/node@22.20.8)(terser@5.51.4)
 
   apps/forecast-web:
+    dependencies:
+      '@fontsource/libre-franklin':
+        specifier: 5.2.5
+        version: 5.2.5
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -470,6 +474,9 @@ packages:
     engines: {node: '>=12'}
     cpu: [x64]
     os: [win32]
+
+  '@fontsource/libre-franklin@5.2.5':
+    resolution: {integrity: sha512-ncqMzWiZM8TFABajSMg1k1q5/NeSeCVJJd7o3VDqqNN1q8sxkBW/aENo3n02fy2dYzItIJH88dHnL2j6JAhzyg==}
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
@@ -4201,6 +4208,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.21.5':
     optional: true
+
+  '@fontsource/libre-franklin@5.2.5': {}
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
