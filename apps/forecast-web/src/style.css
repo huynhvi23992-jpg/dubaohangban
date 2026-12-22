@@ -1,17 +1,17 @@
-/* Palette: pale pink ground, ink, teal (sold / actions), claret (forecast). */
+/* Palette: pale green ground, ink, teal (sold / actions), claret (forecast). Always light. */
 :root {
   color-scheme: light;
-  --bg: #ffe3dc;
+  --bg: #dcefea;
   --surface: #ffffff;
-  --muted: #fff1ec;
-  --border: #f0cfc6;
+  --muted: #eef7f4;
+  --border: #c4ddd6;
   --fg: #1a1817;
-  --subtle: #5e5450;
+  --subtle: #4d5a57;
   --primary: #0d7680;
   --primary-fg: #ffffff;
   --danger: #b3261e;
-  --viz-grid: #f1e2dd;
-  --viz-axis: #8a7d78;
+  --viz-grid: #e2eeea;
+  --viz-axis: #75827f;
   --series-1: #0d7680;
   --series-1-soft: #b3dadd;
   --series-2: #990f3d;
@@ -26,24 +26,6 @@
   --mast: #1a1817;
   --shadow: 0 1px 0 rgba(26, 24, 23, .06);
   --event: rgba(13, 118, 128, 0.10); --event-out: rgba(120, 120, 120, 0.16); --violet: #0d7680;
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) {
-  color-scheme: dark;
-  --bg: #1c1512; --surface: #271d19; --muted: #31251f; --border: #45352e; --fg: #f4ebe6; --subtle: #bcaca4;
-  --primary: #3fb6bf; --primary-fg: #0b1b1c; --danger: #f08a8a; --viz-grid: #3a2d27; --viz-axis: #9a8a82;
-  --series-1: #3fb6bf; --series-1-soft: #1d4d51; --series-2: #ec5f88; --series-2-soft: #6b2238;
-  --band: rgba(236, 95, 136, 0.20); --area: rgba(63, 182, 191, 0.12); --good: #4cc764; --good-text: #4cc764;
-  --critical: #f08a8a; --critical-text: #f08a8a; --hero: #6d0c2c; --mast: #120d0b; --shadow: none;
-  --event: rgba(63, 182, 191, 0.16); --event-out: rgba(200, 200, 200, 0.12); --violet: #3fb6bf;
-} }
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --bg: #1c1512; --surface: #271d19; --muted: #31251f; --border: #45352e; --fg: #f4ebe6; --subtle: #bcaca4;
-  --primary: #3fb6bf; --primary-fg: #0b1b1c; --danger: #f08a8a; --viz-grid: #3a2d27; --viz-axis: #9a8a82;
-  --series-1: #3fb6bf; --series-1-soft: #1d4d51; --series-2: #ec5f88; --series-2-soft: #6b2238;
-  --band: rgba(236, 95, 136, 0.20); --area: rgba(63, 182, 191, 0.12); --good: #4cc764; --good-text: #4cc764;
-  --critical: #f08a8a; --critical-text: #f08a8a; --hero: #6d0c2c; --mast: #120d0b; --shadow: none;
-  --event: rgba(63, 182, 191, 0.16); --event-out: rgba(200, 200, 200, 0.12); --violet: #3fb6bf;
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
